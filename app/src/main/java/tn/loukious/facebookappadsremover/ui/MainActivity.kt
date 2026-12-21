@@ -160,7 +160,6 @@ class MainActivity : ComponentActivity(), SettingsModel {
         if (value == videoSpeed) return
         videoSpeed = value
         prefs?.edit()?.putString(Settings.VIDEO_SPEED, value)?.apply()
-        ui.markChanged()
     }
 
     /**

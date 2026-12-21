@@ -192,13 +192,15 @@ object Settings {
     fun getBoolean(key: String, default: Boolean): Boolean = readBoolean(prefs, key, default)
 
     /**
-     * Settings as saved now, for [defaults]' keys plus the keyword list. Unlike
-     * [getBoolean] this notices the first ever save while Facebook is running.
+     * Settings as saved now, for [defaults]' keys plus the keyword list and
+     * video speed. Unlike [getBoolean] this notices the first ever save while
+     * Facebook is running.
      */
     fun saved(defaults: Map<String, Boolean>): Map<String, Any> {
         val source = remote?.takeIf { it.all.isNotEmpty() } ?: prefs
         return defaults.mapValues { (key, default) -> readBoolean(source, key, default) } +
-            (FEED_KEYWORDS to readString(source, FEED_KEYWORDS, ""))
+            (FEED_KEYWORDS to readString(source, FEED_KEYWORDS, "")) +
+            (VIDEO_SPEED to readString(source, VIDEO_SPEED, "off"))
     }
 
     /** [onChange] may run on any thread. Call once, after [init]. */
