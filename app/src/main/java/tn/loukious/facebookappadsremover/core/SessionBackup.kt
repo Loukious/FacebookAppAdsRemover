@@ -6,15 +6,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Binder
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.Parcel
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.widget.Toast
@@ -79,13 +75,6 @@ object SessionBackup {
     const val SENDER_PERMISSION = "tn.loukious.facebookappadsremover.permission.SESSION_BACKUP"
 
     /**
-     * Ordered preparation returns an endpoint for each running Facebook
-     * process. The caller observes endpoint death before asking it to quit,
-     * then starts Facebook only after all acknowledged processes have exited.
-     */
-    const val ACTION_RESTART = FacebookRestartProtocol.ACTION_PREPARE
-
-    /**
      * Diagnostics: collect this process's module log lines (an app may read
      * its own uid's logcat without READ_LOGS) and send them back in
      * [ACTION_RESULT] as [EXTRA_REPORT], so the settings screen can show the
@@ -136,20 +125,6 @@ object SessionBackup {
                 ACTION_EXPORT -> run("fbar-session-export") { exportSession(app) }
                 ACTION_IMPORT -> run("fbar-session-import") { importLatest(app) }
                 ACTION_DIAGNOSTICS -> run("fbar-diagnostics") { sendReport(app) }
-                ACTION_RESTART -> {
-                    // Preparation has no side effects: a delayed broadcast or
-                    // abandoned request must never kill a newly opened app.
-                    val deadline = intent.getLongExtra(FacebookRestartProtocol.EXTRA_DEADLINE, 0)
-                    val now = SystemClock.elapsedRealtime()
-                    if (!isOrderedBroadcast || nonce.isNullOrBlank() || deadline <= now ||
-                        deadline - now > FacebookRestartProtocol.TIMEOUT_MS) return
-                    val extras = getResultExtras(true)
-                    extras.putBinder(
-                        FacebookRestartProtocol.ENDPOINT_PREFIX + android.os.Process.myPid(),
-                        RestartEndpoint(app, nonce, deadline),
-                    )
-                    setResultExtras(extras)
-                }
                 ACTION_IMPORT_DATA -> run("fbar-session-import") {
                     importData(app, intent.getStringExtra(EXTRA_DATA))
                 }
@@ -157,46 +132,16 @@ object SessionBackup {
         }
     }
 
-    /** A per-request capability; only the signature-authorized caller can stop us. */
-    private class RestartEndpoint(
-        private val context: Context,
-        private val nonce: String,
-        private val deadline: Long,
-    ) : Binder() {
-        private var stopRequested = false
-
-        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != FacebookRestartProtocol.TRANSACTION_STOP) {
-                return super.onTransact(code, data, reply, flags)
-            }
-            data.enforceInterface(FacebookRestartProtocol.DESCRIPTOR)
-            if (context.checkCallingPermission(SENDER_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-                throw SecurityException("Restart requires the module signature permission")
-            }
-            val requestedNonce = data.readString()
-            synchronized(this) {
-                if (requestedNonce != nonce || data.dataAvail() != 0 || stopRequested ||
-                    SystemClock.elapsedRealtime() >= deadline) return true
-                stopRequested = true
-            }
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (SystemClock.elapsedRealtime() < deadline) {
-                    L.i(TAG, "confirmed restart requested by the module app")
-                    android.os.Process.killProcess(android.os.Process.myPid())
-                }
-            }, 200)
-            return true
-        }
-    }
-
-    /** Registers the actions — call from onAppCreated (FB process). */
+    /**
+     * Registers the actions. Main process only: a second one would answer the
+     * same request, writing the same files at the same time.
+     */
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     fun install(context: Context) {
         runCatching {
             val filter = IntentFilter(ACTION_EXPORT).apply {
                 addAction(ACTION_IMPORT)
                 addAction(ACTION_IMPORT_DATA)
-                addAction(ACTION_RESTART)
                 addAction(ACTION_DIAGNOSTICS)
             }
             // The receiver lives in Facebook's process and can read or overwrite
@@ -321,7 +266,12 @@ object SessionBackup {
 
         if (written > 0) {
             L.i(TAG, "session imported: $label ($written/${files.length()} files)")
-            toast(context, true, "Session restored ($written files) — force-stop Facebook and reopen")
+            toast(context, true, "Session restored ($written files) — open Facebook to use it")
+            // Running processes still hold the old session and could save it over
+            // the restored files; the delay lets the message go out.
+            Handler(Looper.getMainLooper()).postDelayed({
+                FacebookProcesses.killHooked(context)
+            }, 500)
         } else {
             L.e(TAG, "session import wrote nothing")
             toast(context, false, "Import failed — check the module log")

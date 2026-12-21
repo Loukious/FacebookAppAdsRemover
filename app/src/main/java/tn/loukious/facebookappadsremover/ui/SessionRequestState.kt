@@ -5,8 +5,6 @@ internal enum class SessionRequestKind {
 
     val isDiagnostics: Boolean
         get() = this == DIAGNOSTICS_SAVE || this == DIAGNOSTICS_SHARE
-
-    fun requiresRestart(ok: Boolean): Boolean = this == IMPORT && ok
 }
 
 /** Outstanding requests retain their purpose across process recreation. */

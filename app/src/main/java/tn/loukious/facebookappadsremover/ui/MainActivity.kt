@@ -59,8 +59,6 @@ class MainActivity : ComponentActivity(), SettingsModel {
         private set
     override var bound by mutableStateOf(false)
         private set
-    /** Something changed since the last Apply: shows the Apply row. */
-    override val changed: Boolean get() = ui.changed
     override var keywords by mutableStateOf("")
         private set
     override var launcherVisible by mutableStateOf(true)
@@ -141,7 +139,6 @@ class MainActivity : ComponentActivity(), SettingsModel {
     override fun setOn(spec: ToggleSpec, on: Boolean) {
         values[spec.key] = on
         prefs?.edit()?.putBoolean(spec.key, on)?.apply()
-        ui.markChanged()
     }
 
     /**
@@ -153,7 +150,6 @@ class MainActivity : ComponentActivity(), SettingsModel {
         if (value == keywords) return
         keywords = value
         prefs?.edit()?.putString(Settings.FEED_KEYWORDS, value)?.apply()
-        ui.markChanged()
     }
 
     /**
@@ -164,43 +160,6 @@ class MainActivity : ComponentActivity(), SettingsModel {
     override fun updateLauncherVisible(visible: Boolean) {
         LauncherIcon.setVisible(this, visible)
         launcherVisible = visible
-    }
-
-    /**
-     * Preparation gathers running processes without terminating them. The
-     * ViewModel waits for all acknowledged processes to die before this
-     * activity relaunches Facebook, including across activity recreation.
-     */
-    override fun restartFacebook() {
-        if (packageManager.getLaunchIntentForPackage(FACEBOOK) == null) {
-            Toast.makeText(this, "Facebook isn't installed", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!ui.beginRestart()) return
-        Toast.makeText(this, "Restarting Facebook…", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun handleRestartResult() {
-        val outcome = ui.takeRestartResult() ?: return
-        if (outcome.result == FacebookRestartController.Result.FAILED) {
-            Toast.makeText(this, "Couldn't confirm the restart. Changes are still pending.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val launched = runCatching {
-            val launch = checkNotNull(packageManager.getLaunchIntentForPackage(FACEBOOK))
-            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        }.isSuccess
-        if (!launched) {
-            Toast.makeText(this, "Couldn't open Facebook. Changes are still pending.", Toast.LENGTH_LONG).show()
-        } else if (outcome.result == FacebookRestartController.Result.CONFIRMED) {
-            if (!ui.markApplied(outcome.revision)) {
-                Toast.makeText(this, "Facebook restarted. Newer changes still need applying.", Toast.LENGTH_LONG).show()
-            }
-        } else {
-            // No receiver can mean a cold app or a module update that has not
-            // loaded yet. Opening it alone does not prove an old process exited.
-            Toast.makeText(this, "Facebook opened. Return here to apply changes; if needed, close Facebook fully first.", Toast.LENGTH_LONG).show()
-        }
     }
 
     private val createReportFile = registerForActivityResult(
@@ -306,14 +265,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
     override fun onResume() {
         super.onResume()
         ui.refresh()
-        ui.onRestartReady = ::handleRestartResult
-        handleRestartResult()
         handlePendingReport()
-    }
-
-    override fun onPause() {
-        ui.onRestartReady = null
-        super.onPause()
     }
 
     override fun onStop() {

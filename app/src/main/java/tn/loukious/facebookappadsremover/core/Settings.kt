@@ -155,6 +155,9 @@ object Settings {
     const val VIDEO_BACKGROUND = "media.video.background"
 
     private var prefs: SharedPreferences? = null
+    private var remote: SharedPreferences? = null
+    /** Held here: preferences keep their listeners weakly. */
+    private var savedListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     /**
      * Picks the prefs source for the Facebook process. Call once from
@@ -173,6 +176,7 @@ object Settings {
         // honoring whatever the legacy file holds until the UI takes over.
         val source = if (remote != null && remote.all.isNotEmpty()) remote else legacy
         prefs = source
+        this.remote = remote
         L.i(TAG, "toggle source: " + when {
             source === remote -> "remote preferences ($NAME)"
             source === legacy -> "legacy local prefs ($LEGACY_NAME)"
@@ -181,7 +185,27 @@ object Settings {
     }
 
     /** Reads a toggle; safe on hot paths and before [init]. */
-    fun getBoolean(key: String, default: Boolean): Boolean = prefs?.let { source ->
+    fun getBoolean(key: String, default: Boolean): Boolean = readBoolean(prefs, key, default)
+
+    /**
+     * Settings as saved now, for [defaults]' keys plus the keyword list. Unlike
+     * [getBoolean] this notices the first ever save while Facebook is running.
+     */
+    fun saved(defaults: Map<String, Boolean>): Map<String, Any> {
+        val source = remote?.takeIf { it.all.isNotEmpty() } ?: prefs
+        return defaults.mapValues { (key, default) -> readBoolean(source, key, default) } +
+            (FEED_KEYWORDS to readString(source, FEED_KEYWORDS, ""))
+    }
+
+    /** [onChange] may run on any thread. Call once, after [init]. */
+    fun onSavedChanged(onChange: () -> Unit) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> onChange() }
+        savedListener = listener
+        runCatching { remote?.registerOnSharedPreferenceChangeListener(listener) }
+            .onFailure { L.w(TAG, "can't observe remote preferences", it) }
+    }
+
+    private fun readBoolean(from: SharedPreferences?, key: String, default: Boolean): Boolean = from?.let { source ->
         runCatching {
             if (key in setOf(ADS_MARKETPLACE, ADS_GAME_ADS) &&
                 !source.getBoolean(AdSettingsMigration.MARKER, false) &&
@@ -218,6 +242,8 @@ object Settings {
         }
 
     /** Reads a string setting (e.g. the keyword list); safe before [init]. */
-    fun getString(key: String, default: String): String =
-        prefs?.let { runCatching { it.getString(key, default) }.getOrDefault(default) } ?: default
+    fun getString(key: String, default: String): String = readString(prefs, key, default)
+
+    private fun readString(from: SharedPreferences?, key: String, default: String): String =
+        from?.let { runCatching { it.getString(key, default) }.getOrDefault(default) } ?: default
 }

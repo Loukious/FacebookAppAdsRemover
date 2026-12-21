@@ -32,6 +32,7 @@ import tn.loukious.facebookappadsremover.hooks.MarketplaceAdsHook
 import tn.loukious.facebookappadsremover.hooks.NewsfeedFilterHook
 import tn.loukious.facebookappadsremover.hooks.NavigationTabHook
 import tn.loukious.facebookappadsremover.hooks.PrivacyHook
+import tn.loukious.facebookappadsremover.hooks.RestartPrompt
 import tn.loukious.facebookappadsremover.hooks.StoryFeedViewerHook
 import tn.loukious.facebookappadsremover.hooks.StoriesTrayHook
 import tn.loukious.facebookappadsremover.hooks.VideoResumeHook
@@ -105,6 +106,7 @@ class ModuleMain : XposedModule() {
     }
 
     private var processName: String? = null
+    private val isMainProcess get() = processName == FACEBOOK_PACKAGE
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         L.module = this
@@ -186,6 +188,11 @@ class ModuleMain : XposedModule() {
         // preferences; every hook reads them through core.Settings.
         runCatching { Settings.init(this, context) }
             .onFailure { L.e(TAG, "Settings init failed — toggles fall back to defaults", it) }
+
+        if (context is Application && isMainProcess) {
+            runCatching { RestartPrompt.init(context) }
+                .onFailure { L.e(TAG, "Restart prompt failed", it) }
+        }
 
         // Morphe-style AMOLED theme. Framework seams are available as soon as
         // the app process exists; Facebook's own colour resolvers arrive with
