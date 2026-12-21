@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
@@ -17,6 +18,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import tn.loukious.facebookappadsremover.hooks.AccountHook
@@ -243,7 +245,9 @@ object SessionBackup {
             // relative-path -> base64 content; import writes each back verbatim.
             .put("files", payload)
 
-        val ok = writeMediaStore(context, name, json.toString().toByteArray())
+        val bytes = json.toString().toByteArray()
+        val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) writeMediaStore(context, name, bytes)
+        else writeDownloadsFile(name, bytes)
         if (ok) {
             L.i(TAG, "session exported: $name (${files.size} files: ${files.keys.joinToString()})")
             toast(context, true, "Session exported to Download/FacebookAppAdsRemover/$name")
@@ -257,7 +261,8 @@ object SessionBackup {
     // ------------------------------------------------------------------
 
     private fun importLatest(context: Context) {
-        val uri = latestExport(context)
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) latestExport(context)
+        else latestDownloadsFile()
         if (uri == null) {
             toast(context, false, "No export found in Download/FacebookAppAdsRemover")
             return
@@ -364,7 +369,29 @@ object SessionBackup {
         true
     }.getOrDefault(false)
 
+    /**
+     * Android 8.1/9 have no MediaStore.Downloads: use the public folder
+     * directly, which needs Facebook's own storage permission.
+     */
+    @Suppress("DEPRECATION")
+    private fun legacyExportDir(): File =
+        File(Environment.getExternalStorageDirectory(), EXPORT_DIR)
+
+    private fun writeDownloadsFile(displayName: String, bytes: ByteArray): Boolean = runCatching {
+        val dir = legacyExportDir().apply { mkdirs() }
+        File(dir, displayName).writeBytes(bytes)
+        true
+    }.getOrElse {
+        L.e(TAG, "Downloads write failed", it)
+        false
+    }
+
+    private fun latestDownloadsFile(): Uri? =
+        legacyExportDir().listFiles { f -> f.name.startsWith(EXPORT_PREFIX) }
+            ?.maxByOrNull { it.lastModified() }?.let(Uri::fromFile)
+
     /** Contributes a file to MediaStore Downloads (pending → write → publish). */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeMediaStore(context: Context, displayName: String, bytes: ByteArray): Boolean = runCatching {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -386,6 +413,7 @@ object SessionBackup {
     }
 
     /** The most recent FBAR-Session-*.json in Downloads (own contributions — no permission needed). */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun latestExport(context: Context): Uri? = runCatching {
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
