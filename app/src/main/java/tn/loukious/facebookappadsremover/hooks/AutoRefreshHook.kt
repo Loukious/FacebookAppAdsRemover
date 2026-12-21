@@ -65,7 +65,9 @@ object AutoRefreshHook {
             key = "$CACHE_KEY.revisit",
             description = "NewsFeedFragmentDataController.refreshForRevisit (mod: WIl2ZQ blocker)",
         ) { bridge: DexKitBridge ->
-            bridge.findMethod { matcher { usingStrings("-refreshForRevisit") } }
+            // 591 also has the literal in a lambda's invoke(): only the void
+            // method is the refresh itself.
+            bridge.findMethod { matcher { returnType = "void"; usingStrings("-refreshForRevisit") } }
         },
         HookTarget(
             key = "$CACHE_KEY.warmStart",
