@@ -117,11 +117,14 @@ object FeedGuardHook {
     private const val FEED_UNIT_COMPONENT_NAME = "NewsFeedFeedUnitComponent"
     private const val FEED_WRAPPER_COMPONENT_NAME = "LoggingComponent"
 
-    /** Categories that mark a feed unit as an ad (constants of GraphQLFeedStoryCategory-like enums). */
-    private val FEED_AD_CATEGORY_VALUES = setOf(
+    /**
+     * Categories that mark a feed unit as an ad (constants of
+     * GraphQLFeedStoryCategory-like enums). PROMOTION (Threads posts) and
+     * ENGAGEMENT_QP (friend suggestions) are not ads: each has its own toggle
+     * in [FeedContentRules].
+     */
+    internal val FEED_AD_CATEGORY_VALUES = setOf(
         "SPONSORED",
-        "PROMOTION",
-        "ENGAGEMENT_QP",
         "AD",
         "ADVERTISEMENT",
         "BANNER",
