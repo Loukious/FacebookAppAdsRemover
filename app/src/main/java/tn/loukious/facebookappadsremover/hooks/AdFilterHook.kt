@@ -126,6 +126,13 @@ object AdFilterHook {
                 continue
             }
             for (m in methods[target.key].orEmpty()) {
+                // R8 centralizes string constants into dispatch tables —
+                // `static String xxx(int)` with a giant switch. Never hook
+                // them or let them create false action conflicts.
+                if (isStringDispatchTable(m)) {
+                    L.w(TAG, "skipping string-table method: ${m.declaringClass.name}.${m.name}/${m.parameterCount}")
+                    continue
+                }
                 val existing = resolved[m]
                 if (existing == null) resolved[m] = action to surfaces
                 else if (existing.first != action) {
@@ -138,15 +145,6 @@ object AdFilterHook {
         for ((m, binding) in resolved) {
                 if (m in ambiguous) continue
                 val (action, surfaces) = binding
-                // R8 centralizes string constants into dispatch tables —
-                // `static String xxx(int)` with a giant switch. Anchor strings
-                // then resolve to the TABLE, not the real method, and nulling
-                // its return corrupts every caller (execSQL(null), non-null
-                // contract NPEs, null event names in logging). Never hook them.
-                if (isStringDispatchTable(m)) {
-                    L.w(TAG, "skipping string-table method: ${m.declaringClass.name}.${m.name}/${m.parameterCount}")
-                    continue
-                }
                 if (isLoaderInfra(m.declaringClass.name) || m.name in LOADER_INFRA_METHODS) {
                     L.w(TAG, "skipping loader infra: ${m.declaringClass.name}.${m.name}/${m.parameterCount}")
                     continue
