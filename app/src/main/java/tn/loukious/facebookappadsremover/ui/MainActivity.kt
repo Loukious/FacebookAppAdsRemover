@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import io.github.libxposed.service.XposedService
-import io.github.libxposed.service.XposedServiceHelper
 import tn.loukious.facebookappadsremover.core.AdSettingsMigration
 import tn.loukious.facebookappadsremover.core.SessionBackup
 import tn.loukious.facebookappadsremover.core.Settings
@@ -103,25 +102,24 @@ class MainActivity : ComponentActivity(), SettingsModel {
         // showing "connecting" forever.
         window.decorView.postDelayed({ if (!bound) moduleState = ModuleState.INACTIVE }, 3000)
 
-        XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
-            override fun onServiceBind(service: XposedService) {
-                prefs = runCatching { service.getRemotePreferences(Settings.NAME) }.getOrNull()
-                migrateFromLocalStorage()
-                migrateSplitAdToggles()
-                val detail = runCatching {
-                    "${service.frameworkName} ${service.frameworkVersion} (API ${service.apiVersion})"
-                }.getOrNull()
-                runOnUiThread { onServiceReady(detail) }
-            }
+        ModuleServiceConnection.observe(onService)
+    }
 
-            override fun onServiceDied(service: XposedService) {
-                prefs = null
-                runOnUiThread {
-                    bound = false
-                    moduleState = ModuleState.INACTIVE
-                }
+    private val onService: (XposedService?) -> Unit = { service ->
+        prefs = service?.let { runCatching { it.getRemotePreferences(Settings.NAME) }.getOrNull() }
+        if (service == null) {
+            runOnUiThread {
+                bound = false
+                moduleState = ModuleState.INACTIVE
             }
-        })
+        } else {
+            migrateFromLocalStorage()
+            migrateSplitAdToggles()
+            val detail = runCatching {
+                "${service.frameworkName} ${service.frameworkVersion} (API ${service.apiVersion})"
+            }.getOrNull()
+            runOnUiThread { onServiceReady(detail) }
+        }
     }
 
     private fun onServiceReady(detail: String?) {
@@ -326,6 +324,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
     }
 
     override fun onDestroy() {
+        ModuleServiceConnection.stopObserving(onService)
         reportTimeout?.let(window.decorView::removeCallbacks)
         super.onDestroy()
     }
