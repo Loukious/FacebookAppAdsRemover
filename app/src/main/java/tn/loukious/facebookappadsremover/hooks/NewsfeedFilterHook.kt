@@ -1,5 +1,6 @@
 package tn.loukious.facebookappadsremover.hooks
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -349,6 +350,8 @@ object NewsfeedFilterHook {
         private const val MAX_DESCENDANTS = 320
         private const val MAX_VIRTUAL_NODES = 480
         private const val MAX_UNLINKED_VIRTUAL_IDS = 48
+        // Hidden API; the scan simply goes without child ids when it is refused.
+        @SuppressLint("SoonBlockedPrivateApi")
         private val childIdMethod = runCatching {
             AccessibilityNodeInfo::class.java.getDeclaredMethod(
                 "getChildId", Int::class.javaPrimitiveType,
@@ -443,15 +446,6 @@ object NewsfeedFilterHook {
                 val p = parent ?: return@repeat
                 if (inheritsFrom(p, "androidx.viewpager.widget.ViewPager")) return true
                 parent = p.parent
-            }
-            return false
-        }
-
-        private fun inheritsFrom(instance: Any, className: String): Boolean {
-            var cls: Class<*>? = instance.javaClass
-            while (cls != null) {
-                if (cls.name == className) return true
-                cls = cls.superclass
             }
             return false
         }

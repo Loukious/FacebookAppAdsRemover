@@ -18,7 +18,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.luckypray.dexkit.DexKitBridge
 import tn.loukious.facebookappadsremover.core.L
-import tn.loukious.facebookappadsremover.core.MethodCache
 import tn.loukious.facebookappadsremover.core.Settings
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -402,48 +401,6 @@ object GameAdsHook {
     // ------------------------------------------------------------------
     // ModuleMain wiring (shared MethodCache class-map channel)
     // ------------------------------------------------------------------
-
-    /**
-     * True when the shared discovery cache already carries this hook's
-     * class-map entry — a cache written before the game-ads port must force
-     * a rescan (checked from ModuleMain.installFromCache).
-     */
-    fun cachePresent(context: Context): Boolean =
-        runCatching { MethodCache.loadClass(context, CACHE_KEY) }.getOrNull() != null
-
-    /**
-     * Cache-hit install through the shared class map: reads the stored
-     * bridge-class CSV and delegates to [installCached]. No-op on a miss;
-     * the "absent" sentinel means the anchors found nothing on this build
-     * (framework seams still install from [installEarly]).
-     */
-    fun installFromCache(module: XposedInterface, classLoader: ClassLoader, context: Context) {
-        val state = runCatching { MethodCache.loadClass(context, CACHE_KEY) }.getOrNull()
-        when {
-            state == null -> return
-            state == "absent" ->
-                L.i(TAG, "bridge anchor not found on this build — framework seams only")
-            else -> runCatching {
-                installCached(module, classLoader, context, state.split(',').toSet())
-            }.onFailure { L.e(TAG, "cached installation failed", it) }
-        }
-    }
-
-    /**
-     * Full-scan install (called from ModuleMain.installAdFilters) that also
-     * reduces its result to the class-map entry for [CACHE_KEY] — "absent"
-     * when the anchors found nothing, so a NOT_FOUND build doesn't rescan.
-     */
-    fun installAndCache(
-        module: XposedInterface,
-        bridge: DexKitBridge,
-        classLoader: ClassLoader,
-        context: Context,
-    ): String =
-        runCatching { install(module, bridge, classLoader, context) }
-            .onFailure { L.e(TAG, "installation failed", it) }
-            .getOrDefault(emptyList())
-            .takeIf { it.isNotEmpty() }?.joinToString(",") ?: "absent"
 
     /** All framework seams that don't need the app classloader. */
     private fun installFrameworkSeams(module: XposedInterface, context: Context) {

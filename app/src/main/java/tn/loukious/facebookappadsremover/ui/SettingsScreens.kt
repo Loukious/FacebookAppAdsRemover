@@ -2,11 +2,8 @@ package tn.loukious.facebookappadsremover.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -28,7 +25,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,7 +74,6 @@ interface SettingsModel {
     val moduleState: ModuleState
     val frameworkDetail: String?
     val bound: Boolean
-    val changed: Boolean
     val keywords: String
     val launcherVisible: Boolean
     val contributors: List<Pair<Contributor, ImageBitmap?>>
@@ -86,7 +81,6 @@ interface SettingsModel {
     fun setOn(spec: ToggleSpec, on: Boolean)
     fun updateKeywords(value: String)
     fun updateLauncherVisible(visible: Boolean)
-    fun restartFacebook()
     fun sessionExport()
     fun sessionImportLatest()
     fun sessionImportFile()
@@ -145,10 +139,9 @@ fun SettingsApp(model: SettingsModel) {
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     var depth by remember { mutableStateOf(1) }
-    Column(Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = stack.last(),
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.fillMaxSize(),
         transitionSpec = {
             // Forward slides in from the right, back from the left.
             val sign = if (stack.size >= depth) 1 else -1
@@ -167,40 +160,6 @@ fun SettingsApp(model: SettingsModel) {
             is Screen.Section -> SectionScreen(model, screen.title, back!!)
             Screen.Diagnostics -> DiagnosticsScreen(model, back!!)
             Screen.About -> AboutScreen(model, back!!)
-        }
-    }
-    // One bar for every page where settings are edited, so it stays put
-    // while pages slide and is there the moment something changes.
-    val current = stack.last()
-    ApplyBar(visible = model.changed && (current == Screen.Home || current is Screen.Section), model::restartFacebook)
-    }
-}
-
-/** Pinned to the bottom while there are changes Facebook has not picked up yet. */
-@Composable
-private fun ApplyBar(visible: Boolean, restart: () -> Unit) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_restart), contentDescription = null)
-                Text(
-                    "Restart Facebook to apply changes",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Button(onClick = restart) { Text("Restart") }
-            }
         }
     }
 }
@@ -356,8 +315,8 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Login backup", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Saved to Download/FacebookAppAdsRemover. Restore it on this or another " +
-                                    "device, then tap Apply changes.",
+                                "Saved to Download/FacebookAppAdsRemover. After restoring on this or " +
+                                    "another device, Facebook closes so you can reopen it with the restored login.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -383,7 +342,7 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
             RowGroup(rows)
         }
         if (section.toggles.isNotEmpty()) {
-            item("note") { Footnote("Changes take effect after Facebook restarts.") }
+            item("note") { Footnote("Facebook asks to restart the next time you open it.") }
         }
     }
     if (confirmHide) {

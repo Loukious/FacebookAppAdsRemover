@@ -7,7 +7,6 @@ import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /**
@@ -54,7 +53,6 @@ import java.lang.reflect.Modifier
  *     inside it (which observer/uri it gates on) is not decrypted yet, and
  *     blocking every dispatchChange process-wide would break unrelated FB
  *     observers. Revisit after decrypting libnc 1298470–1299500 further
- *     (see docs/feature-matrix.md §10).
  *
  * Both toggles default OFF (opt-in, safe); the mod's defaults are unknown —
  * its pref reader defaults live as native constants not yet decrypted.

@@ -323,24 +323,22 @@ object AmoledThemeHook {
     private object LiteralColorArgHook : Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             if (ownColor.get() == true) return chain.proceed()
-            val color = chain.args.getOrNull(0) as? Int ?: return chain.proceed()
-            val replacement = literal(color)
-            if (replacement == color) return chain.proceed()
-            val args = chain.args.toTypedArray()
-            args[0] = replacement
-            return chain.proceed(args)
+            return proceedWithLiteral(chain)
         }
     }
 
+    /** Calls through with argument 0, a colour, replaced by the active theme's literal. */
+    private fun proceedWithLiteral(chain: XposedInterface.Chain): Any? {
+        val color = chain.args.getOrNull(0) as? Int ?: return chain.proceed()
+        val replacement = literal(color)
+        if (replacement == color) return chain.proceed()
+        val args = chain.args.toTypedArray()
+        args[0] = replacement
+        return chain.proceed(args)
+    }
+
     private object ViewBackgroundColorHook : Hooker {
-        override fun intercept(chain: XposedInterface.Chain): Any? {
-            val color = chain.args.getOrNull(0) as? Int ?: return chain.proceed()
-            val replacement = literal(color)
-            if (replacement == color) return chain.proceed()
-            val args = chain.args.toTypedArray()
-            args[0] = replacement
-            return chain.proceed(args)
-        }
+        override fun intercept(chain: XposedInterface.Chain): Any? = proceedWithLiteral(chain)
     }
 
     private object FeedRecyclerLayoutHook : Hooker {
@@ -377,14 +375,6 @@ object AmoledThemeHook {
             return inMainPager
         }
 
-        private fun inheritsFrom(instance: Any, className: String): Boolean {
-            var cls: Class<*>? = instance.javaClass
-            while (cls != null) {
-                if (cls.name == className) return true
-                cls = cls.superclass
-            }
-            return false
-        }
     }
 
     private object FeedRecyclerDrawHook : Hooker {

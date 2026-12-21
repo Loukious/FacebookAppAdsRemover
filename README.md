@@ -4,7 +4,7 @@ Telegram: [Facebook Ads Remover announcements](https://t.me/LoukiousFB)
 
 An LSPosed/Xposed module for `com.facebook.katana` that removes ads using structural DexKit discovery plus guarded, version-specific fast paths.
 
-Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74` and `587.0.0.39.55`. Module `1.27` (versionCode 28). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
+Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55` and `591.1.0.61.56`. Module `1.27` (versionCode 28). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
 
 Version 1.27 adds Facebook menu customization, Material You accent colors, and a Turn off HDR option, improves auto-refresh blocking on Facebook 588, and reduces the release APK size. Existing settings are retained, while discovery caches refresh for the new module version. HDR suppression still needs verification on an HDR-capable phone.
 
@@ -59,7 +59,7 @@ Everything below is available from the module's settings app. The defaults shown
 8. **Downloader & Repost**
    - **Download via browser** *(ON by default)* — hands media URLs to your browser instead of the built-in downloader.
    - **Show download buttons** *(ON)* — adds media-bound download/save actions for the Reel or Story currently open.
-   - **Quick download from copied link** — copying an HTTP(S) link opens the quality-fetch / quick-download flow.
+   - **Quick download from copied link** — copying a Facebook link opens the quality-fetch / quick-download flow. Other links are never fetched, and the Facebook session is only sent to facebook.com over HTTPS.
    - **Repost Reels** — adds a native **Repost** action to the active Reel so it can be reposted through the module's Facebook Page posting flow.
    - **Repost Stories** — adds **Repost** to the currently open Story's three-dot menu, bound to that Story's media.
 
@@ -135,7 +135,7 @@ Unwrap `facebook.com/l.php?u=…&fbclid=…` redirect links to the real destinat
 
 Contextual download actions target the Reel or Story you are actually viewing, with the quality picker bound to that media ID; **Copy URL** copies only the currently selected quality; media can be handed to the browser instead of the in-module downloader; copied links can trigger quick-download. Reels get native **Download** and **Repost** sidebar buttons, and Stories get **Repost** in the three-dot menu. Repost reuses the existing Facebook Page posting flow (the page list comes from `graph.facebook.com`, the token from the live session).
 
-The reel button is built with Facebook's own sidebar factory. Discovery fingerprints the sidebar's name and call structure rather than obfuscated class names; the factory signature validator accepts the known argument layout plus additional trailing boolean feature flags, preserving their live values from the reel being rendered. A changed meaning/order of the existing arguments fails closed with a log instead of calling the wrong factory. Reel discovery failures are retried after 72 hours (or immediately on a hook-schema or Facebook version change), and a failed cached hook is invalidated for rediscovery at the next Facebook start. See `ReelFactorySignatureTest` for 578/580 and forward-compatibility cases.
+The reel button is built with Facebook's own sidebar factory. Discovery fingerprints the sidebar's name and call structure rather than obfuscated class names; the factory signature validator accepts the known argument layouts (including the two objects Facebook 591 inserts after the icon) plus additional trailing boolean feature flags, preserving their live values from the reel being rendered. A changed meaning/order of the existing arguments fails closed with a log instead of calling the wrong factory. Reel discovery failures are retried after 72 hours (or immediately on a hook-schema or Facebook version change), and a failed cached hook is invalidated for rediscovery at the next Facebook start. See `ReelFactorySignatureTest` for 578/580/587/591 and forward-compatibility cases.
 
 ### Video
 
@@ -155,7 +155,7 @@ The settings Activity uses Jetpack Compose and Material 3 Expressive with Androi
 
 **How a toggle reaches a hook.** Feature switches live in the framework's remote-preferences group `fbar_settings` (the LSPosed/Vector daemon database), which the module app writes through the libxposed *service* library and the hooks read inside the Facebook process through `XposedInterface.getRemotePreferences`. Plain `SharedPreferences` files in either app's storage are **not** part of that channel — the daemon never reads them. Until the service binds, feature switches render with their defaults and stay disabled. Several hooks read their toggle once at install, so changes require a Facebook restart.
 
-**Restart** appears in a bottom bar on Home and feature settings pages after changing a feature setting or successfully importing a session, and remains available after closing or recreating settings. It waits for participating Facebook processes to exit before reopening Facebook. If the restart cannot be confirmed, changes remain pending; open Facebook and retry, or force-stop it manually. Edits made during a restart remain pending for the next apply.
+**Applying changes.** Facebook compares its loaded settings with the saved ones whenever one of its screens opens. If they differ, it asks to restart; **Later** keeps it quiet until the settings change again. Undoing a change, or restarting Facebook yourself, needs no confirmation.
 
 Earlier settings builds wrote to local storage in the module app; those values migrate when the service binds if the remote group is empty. Hooks also retain the Facebook-process-local `fbar_prefs` fallback until the remote group has values.
 
@@ -165,7 +165,7 @@ Open Facebook before requesting a report. **Save report** and **Share report** c
 
 ### Session export / import
 
-The **Account** section holds buttons rather than switches. *Export session* copies Facebook's live authentication/login-session files, including per-account login files and the signed-in-account registry, to `Download/FacebookAppAdsRemover` as `FBAR-Session-*.json`; separately captured tokens and cookies are not added. *Import latest* restores the newest export; *Import from file…* lets you browse to any of those JSON files, for instance one copied from another device. After a successful import, tap **Restart** in the bottom bar. Backups contain login credentials and should be kept private.
+The **Account** section holds buttons rather than switches. *Export session* copies Facebook's live authentication/login-session files, including per-account login files and the signed-in-account registry, to `Download/FacebookAppAdsRemover` as `FBAR-Session-*.json`; separately captured tokens and cookies are not added. *Import latest* restores the newest export; *Import from file…* lets you browse to any of those JSON files, for instance one copied from another device. After a successful import Facebook closes; open it again to use the restored session. Backups contain login credentials and should be kept private.
 
 The buttons send signature-protected broadcasts into the Facebook process, where `core.SessionBackup` accesses the session files.
 
@@ -254,27 +254,7 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 
 - Runtime logs go through `core/L.kt`, which writes to logcat and to the framework's module log.
 - Read them with `adb logcat -s FacebookAppAdsRemover FBAR.Discovery`; every hook has its own `FBAR.*` tag.
-- Logging is currently **not** gated behind `BuildConfig.DEBUG` — release builds are as loud as debug ones. Gating it is an open item.
-
-## About `feedCsr=0`
-
-The startup line:
-
-```text
-DexKit groups: ... feedCsr=0 ...
-```
-
-is normal in the current implementation.
-
-That number is only the result of the initial batch string-group search. Feed CSR hooks are also resolved by later structural and fallback matchers, so `feedCsr=0` does not mean feed CSR filtering is disabled.
-
-The line that actually matters is:
-
-```text
-Resolved feed CSR filters=...
-```
-
-If that later line contains resolved classes, the CSR filtering path is active even when the earlier batch count is zero.
+- Captured media URLs are logged only in debug builds, and Clean URL never logs the links it rewrites. Everything else is **not** gated behind `BuildConfig.DEBUG`: release builds are as loud as debug ones. Gating it is an open item.
 
 ## Build
 
@@ -293,5 +273,5 @@ Build the debug APK with:
 ## Current Direction
 
 - Prefer stable strings, type signatures, and runtime structure over obfuscated identifiers.
-- Gate the runtime logging behind `BuildConfig.DEBUG` (open item — nothing gates it today).
+- Gate the remaining runtime logging behind `BuildConfig.DEBUG` (open item — only media URLs are gated today).
 - Treat feed, story, and game ads as separate pipelines with separate fallbacks.

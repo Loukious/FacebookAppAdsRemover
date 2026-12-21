@@ -127,7 +127,4 @@ internal class VideoRestoreGate {
     fun mayBeginNewSession(nowMs: Long, seekCooldownMs: Long): Boolean =
         stopped && (automaticDeparture || manualSeekAt < 0 || nowMs - manualSeekAt >= seekCooldownMs)
 
-    @Synchronized
-    fun wasRecentlySought(nowMs: Long, windowMs: Long): Boolean =
-        manualSeekAt >= 0 && nowMs - manualSeekAt in 0..windowMs
 }

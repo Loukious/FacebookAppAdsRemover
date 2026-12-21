@@ -35,9 +35,6 @@ object ActivityListHook {
 
     private const val TAG = "FBAR.Activity"
 
-    /** Toggle key (mod menu: navigation.activity_list.*). */
-    const val KEY = "navigation.activityList"
-
     private var installed = false
 
     /**
@@ -75,7 +72,7 @@ object ActivityListHook {
     }
 
     private fun dump(chain: XposedInterface.Chain) {
-        if (!Settings.getBoolean(KEY, false)) return
+        if (!Settings.getBoolean(Settings.NAVIGATION_ACTIVITY_LIST, false)) return
         val args = chain.args
         val intent = args.getOrNull(0) as? Intent ?: return
         val requestCode = (args.getOrNull(1) as? Int) ?: -1

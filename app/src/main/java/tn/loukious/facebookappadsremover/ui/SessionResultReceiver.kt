@@ -111,7 +111,6 @@ class SessionResultReceiver : BroadcastReceiver() {
         if (report != null || !consumeRequestNonce(context, nonce)) return
         message ?: return
         val ok = intent.getBooleanExtra(SessionBackup.EXTRA_OK, false)
-        if (kind.requiresRestart(ok)) store.markChanged()
         runCatching {
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }

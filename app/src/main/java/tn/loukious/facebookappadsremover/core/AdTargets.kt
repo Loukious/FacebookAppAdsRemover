@@ -17,7 +17,6 @@ import org.luckypray.dexkit.DexKitBridge
  *    boolean method (handled in AdFilterHook.installBannerScan).
  *  - Reels installer (ZZyGsYCYYeoF2gip6l1, 1165515–1166174): reels video-ad
  *    GraphQL fetch, banner-ad component render, shorts sponsored pool.
- *    Unportable hooks tracked in docs/unported-hooks.md.
  *
  * The mod hooked obfuscated names directly (X.3p5.A01, X.Xq6.A09, …) which
  * drift per release. The rewrite re-anchors each hook on strings that live
@@ -83,13 +82,29 @@ object AdTargets {
         },
         HookTarget(
             key = "ads.sponsoredPaSelect",
-            description = "FeedSponsoredPaExecutor ad-selection error path (mod: NEWSFEED_PA_SELECT/PA_INSERT)",
+            description = "FeedSponsoredPaExecutor ad-selection path (mod: NEWSFEED_PA_SELECT/PA_INSERT)",
             multi = true,
             action = HookAction.BLOCK_NULL,
         ) { bridge: DexKitBridge ->
+            // Older builds logged this error literal directly; newer builds
+            // (including 591) dropped the literal, leaving the executor
+            // identifiable by its synthetic getAdsBatchSize$annotations method
+            // and static (Executor, List) -> void selection commit helper.
             bridge.findMethod {
                 matcher {
                     usingStrings("not expected to be called in ad selection")
+                }
+            }.ifEmpty {
+                bridge.findClass {
+                    matcher {
+                        addMethod { name("getAdsBatchSize\$annotations") }
+                    }
+                }.flatMap { cls ->
+                    cls.methods.filter { m ->
+                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                            m.returnTypeName == "void" &&
+                            m.paramTypeNames == listOf(cls.name, "java.util.List")
+                    }
                 }
             }
         },
@@ -233,7 +248,7 @@ object AdTargets {
         // (X.7P4 / X.XoY / X.Xro / X.4rB / X.4pC in the mod's build) drift per
         // release, so each hook is re-anchored on in-method literals verified
         // against the installed 576.0.0.42.73 decompile. The rest of the map
-        // has no stable anchor and is tracked in docs/unported-hooks.md.
+        // has no stable anchor and is not ported.
 
         HookTarget(
             key = "ads.reelsVideoAdQuery",
@@ -241,15 +256,21 @@ object AdTargets {
             multi = true,
             action = HookAction.BLOCK_NULL,
         ) { bridge: DexKitBridge ->
-            // Only the void query builders are null-safe. The same literal
-            // also sits in a ListenableFuture-returning fetcher (X.6yP.A07
-            // on 576) whose callers would NPE on a null result — leave that
-            // path to the video-ads installer targets above.
-            bridge.findMethod {
+            // Only void methods are null-safe. On builds where the literal
+            // only lives inside a ListenableFuture-returning helper (e.g.
+            // X.08oe.A02 on 591), fall back to its void Runnable callers
+            // (ReelsBannerAdsFetchHelper$fetchBannerAds$fetchBannerAdsRunnable$1)
+            // instead of returning null from a ListenableFuture method.
+            val direct = bridge.findMethod {
                 matcher {
                     usingStrings("FBFetchReelsVideoAdsQuery")
                 }
-            }.filter { it.returnTypeName == "void" }
+            }
+            direct.filter { it.returnTypeName == "void" }.ifEmpty {
+                direct.flatMap { it.callers }
+                    .filter { it.returnTypeName == "void" && it.methodName == "run" && it.paramCount == 0 }
+                    .distinctBy { it.descriptor }
+            }
         },
         HookTarget(
             key = "ads.reelsBannerRender",

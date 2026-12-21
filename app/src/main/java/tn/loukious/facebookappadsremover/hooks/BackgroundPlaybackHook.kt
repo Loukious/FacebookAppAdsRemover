@@ -7,7 +7,6 @@ import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicInteger
@@ -97,11 +96,7 @@ object BackgroundPlaybackHook {
 
     private val hookHandles = ArrayList<XposedInterface.HookHandle>()
 
-    /** nlYTz.JAvH — WeakReference to the last player that hit A1Z. */
-    @Volatile private var lastPauseRef: WeakReference<Any?>? = null
 
-    /** nlYTz.Rn0 — when that pause happened (elapsedRealtime). */
-    @Volatile private var lastPauseAt = 0L
 
     /** nlYTz.W3sHf — the armed stale-seek state set when a pause is blocked. */
     @Volatile private var armedVideoId: String? = null
@@ -212,12 +207,6 @@ object BackgroundPlaybackHook {
         return installed > 0
     }
 
-    /** Cache-hit path — same install, class name + pause names from cache. */
-    fun installCached(module: XposedInterface, classLoader: ClassLoader,
-                      className: String, context: Context,
-                      pauseNames: List<String> = emptyList()): Boolean =
-        install(module, classLoader, className, context, pauseNames)
-
     /** Register before discovery starts so the first activity is counted too. */
     @Synchronized
     fun init(context: Context) {
@@ -276,11 +265,7 @@ object BackgroundPlaybackHook {
 
     /** nlYTz$bsrnc port — pause block. */
     private fun onPause(chain: XposedInterface.Chain): Any? {
-        // Always record the pause target + timestamp (mod does this
-        // unconditionally before the guards).
         val player = chain.thisObject
-        lastPauseRef = WeakReference(player)
-        lastPauseAt = SystemClock.elapsedRealtime()
 
         if (Settings.getBoolean(Settings.VIDEO_BACKGROUND, false)) {
             // Gate-state trace: pause timing vs the activity-stop counter is

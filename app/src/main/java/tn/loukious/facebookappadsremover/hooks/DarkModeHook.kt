@@ -1,6 +1,5 @@
 package tn.loukious.facebookappadsremover.hooks
 
-import tn.loukious.facebookappadsremover.core.Discovery
 import tn.loukious.facebookappadsremover.core.HookTarget
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
@@ -43,6 +42,7 @@ import java.lang.reflect.Method
 object DarkModeHook {
 
     private const val TAG = "FBAR.Theme"
+    private const val LABEL = "theme getter"
 
     /** Cache key — methods map entry; the class map doubles as the sentinel. */
     const val CACHE_KEY = "theme.isDarkMode"
@@ -85,56 +85,22 @@ object DarkModeHook {
         return count > 0
     }
 
-    /**
-     * DexKit path: discover and hook the ThemePreferences getter.
-     *
-     * @return the hooked methods for the discovery cache, or null if none.
-     */
-    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? {
-        val report = try {
-            Discovery().discover(bridge, classLoader, listOf(target)).first()
-        } catch (t: Throwable) {
-            L.w(TAG, "DexKit query failed for theme getter", t)
-            return null
-        }
-        if (report.status != Discovery.Status.FOUND) {
-            L.w(TAG, "${report.status} theme getter (anchor: $E2E_ANCHOR)")
-            return null
-        }
-        return hookGetter(module, report.methods)
-    }
+    /** DexKit path. @return the hooked methods for the discovery cache, or null if none. */
+    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? =
+        hook(module, MethodHooks.discover(bridge, classLoader, TAG, LABEL, listOf(target)))
 
-    /** Cache-hit path: hook the previously discovered getter(s) directly. */
-    fun installCached(module: XposedInterface, methods: List<Method>): Boolean {
-        if (methods.isEmpty()) return false
-        return hookGetter(module, methods) != null
-    }
+    /** Cache-hit path: hook the previously discovered methods directly. */
+    fun installCached(module: XposedInterface, methods: List<Method>): Boolean =
+        hook(module, methods) != null
 
-    private fun hookGetter(module: XposedInterface, methods: List<Method>): List<Method>? {
-        val hooked = ArrayList<Method>(methods.size)
-        for (m in methods) {
+    private fun hook(module: XposedInterface, methods: List<Method>): List<Method>? =
+        MethodHooks.hookAll(
+            module, TAG, LABEL,
             // The mod's own filter: 0-param Boolean methods only — a drifted
             // anchor landing on a different shape must not be forced.
-            if (m.parameterCount != 0 || m.returnType != java.lang.Boolean.TYPE) {
-                L.w(TAG, "skipping non-boolean/is-arg candidate ${m.declaringClass.name}.${m.name}/${m.parameterCount}")
-                continue
-            }
-            // R8 can centralize the anchor literal into a dispatch table —
-            // same guard as AdFilterHook/StoryFeedViewerHook.
-            if (tn.loukious.facebookappadsremover.hooks.AdFilterHook.isStringDispatchTable(m)) {
-                L.w(TAG, "skipping string-table method for theme getter: ${m.declaringClass.name}.${m.name}")
-                continue
-            }
-            try {
-                module.hook(m).intercept(DarkHook)
-                hooked.add(m)
-                L.i(TAG, "hooked theme getter: ${m.declaringClass.name}.${m.name} (mod log: 'Theme manager hook count=')")
-            } catch (t: Throwable) {
-                L.w(TAG, "hook failed on ${m.declaringClass.name}.${m.name}", t)
-            }
-        }
-        return if (hooked.isEmpty()) null else hooked
-    }
+            methods.filter { it.parameterCount == 0 && it.returnType == java.lang.Boolean.TYPE },
+            DarkHook,
+        )
 
     /** Both installer arms: force true while the dark toggle is on. */
     private object DarkHook : Hooker {

@@ -23,6 +23,7 @@ import tn.loukious.facebookappadsremover.hooks.ExternalBrowserHook
 import tn.loukious.facebookappadsremover.hooks.ContextualDownloadHook
 import tn.loukious.facebookappadsremover.hooks.DownloadHook
 import tn.loukious.facebookappadsremover.hooks.DarkModeHook
+import tn.loukious.facebookappadsremover.hooks.FeedFilterDiagnostics
 import tn.loukious.facebookappadsremover.hooks.FeedGuardHook
 import tn.loukious.facebookappadsremover.hooks.GameAdsHook
 import tn.loukious.facebookappadsremover.hooks.HdrHook
@@ -31,6 +32,7 @@ import tn.loukious.facebookappadsremover.hooks.MarketplaceAdsHook
 import tn.loukious.facebookappadsremover.hooks.NewsfeedFilterHook
 import tn.loukious.facebookappadsremover.hooks.NavigationTabHook
 import tn.loukious.facebookappadsremover.hooks.PrivacyHook
+import tn.loukious.facebookappadsremover.hooks.RestartPrompt
 import tn.loukious.facebookappadsremover.hooks.StoryFeedViewerHook
 import tn.loukious.facebookappadsremover.hooks.StoriesTrayHook
 import tn.loukious.facebookappadsremover.hooks.VideoResumeHook
@@ -71,9 +73,40 @@ class ModuleMain : XposedModule() {
         const val TAG = "FacebookAppAdsRemover"
         const val FACEBOOK_PACKAGE = "com.facebook.katana"
         private const val APP_CLASS = "com.facebook.katana.app.FacebookApplication"
+
+        /** Class-map key of the newsfeed filter's Runnable. */
+        private const val FEED_RUNNABLE_KEY = "feed.processNewStories"
+
+        /** Class-map values for "anchor not found on this build" and "see the method map". */
+        private const val ABSENT = "absent"
+        private const val CACHED = "cached"
+
+        /** Class-map entries a complete discovery snapshot always has. */
+        private val REQUIRED_CACHE_KEYS = listOf(
+            FEED_RUNNABLE_KEY,
+            AdsOptOutHook.CACHE_KEY,
+            DownloadHook.CACHE_KEY,
+            DownloadHook.MEDIA_CACHE_KEY,
+            ContextualDownloadHook.STORY_CACHE_KEY,
+            ContextualDownloadHook.REEL_CACHE_KEY,
+            StoryFeedViewerHook.CACHE_KEY,
+            HideSeenStoryHook.CACHE_KEY,
+            DarkModeHook.CACHE_KEY,
+            AmoledThemeHook.CACHE_KEY,
+            AutoRefreshHook.CACHE_KEY,
+            StoriesTrayHook.CACHE_KEY,
+            VideoResumeHook.CACHE_KEY,
+            VideoResumeHook.POSITION_CACHE_KEY,
+            BackgroundPlaybackHook.CACHE_KEY,
+            BackgroundPlaybackHook.PAUSE_CACHE_KEY,
+            MarketplaceAdsHook.CACHE_KEY,
+            GameAdsHook.CACHE_KEY,
+            FeedGuardHook.CACHE_KEY,
+        )
     }
 
     private var processName: String? = null
+    private val isMainProcess get() = processName == FACEBOOK_PACKAGE
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         L.module = this
@@ -156,6 +189,11 @@ class ModuleMain : XposedModule() {
         runCatching { Settings.init(this, context) }
             .onFailure { L.e(TAG, "Settings init failed — toggles fall back to defaults", it) }
 
+        if (context is Application && isMainProcess) {
+            runCatching { RestartPrompt.init(context) }
+                .onFailure { L.e(TAG, "Restart prompt failed", it) }
+        }
+
         // Morphe-style AMOLED theme. Framework seams are available as soon as
         // the app process exists; Facebook's own colour resolvers arrive with
         // the secondary dexes and are attached by the retry probe below.
@@ -235,8 +273,10 @@ class ModuleMain : XposedModule() {
         // Session export/import (ShareAccounts port): the module app's buttons
         // drive this receiver; it copies FB's authentication/logged_in session
         // files through MediaStore Downloads.
-        runCatching { SessionBackup.install(context) }
-            .onFailure { L.e(TAG, "Session backup receiver failed", it) }
+        if (isMainProcess) {
+            runCatching { SessionBackup.install(context) }
+                .onFailure { L.e(TAG, "Session backup receiver failed", it) }
+        }
 
         // The secondary dexes are injected into the app classloader's
         // dexElements some time after onCreate (dextricks async init). Retry
@@ -323,11 +363,17 @@ class ModuleMain : XposedModule() {
             // or cache write lands.
             L.i(TAG, "No discovery cache — running full DexKit scan")
             thread(name = "FBAR-Discovery", isDaemon = true) {
+                FeedFilterDiagnostics.discovering = true
                 runCatching { runDiscovery(classLoader, context) }
                     .onFailure { L.e(TAG, "Discovery thread failed", it) }
+                FeedFilterDiagnostics.discovering = false
             }
         }
     }
+
+    /** Runs one hook's installer; a failure is logged and never stops the others. */
+    private inline fun <T> attempt(name: String, install: () -> T): T? =
+        runCatching(install).onFailure { L.e(TAG, "$name installation failed", it) }.getOrNull()
 
     /** Cache-hit path: resolve stored hook methods directly, no DexKit. */
     private fun installFromCache(classLoader: ClassLoader, context: Context): Boolean {
@@ -336,287 +382,113 @@ class ModuleMain : XposedModule() {
         } catch (t: Throwable) {
             L.w(TAG, "discovery cache read failed", t); null
         } ?: return false
-        val runnableClass = try {
-            MethodCache.loadClass(context, "feed.processNewStories")
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
+        // Every key is written by a complete scan ([ABSENT] when its anchor
+        // wasn't found, which must NOT rescan on every launch). A missing one
+        // means an older or invalidated snapshot: scan again.
+        val states = REQUIRED_CACHE_KEYS.associateWith { key ->
+            runCatching { MethodCache.loadClass(context, key) }
+                .onFailure { L.w(TAG, "discovery cache class read failed", it) }
+                .getOrNull()
+                ?: run {
+                    L.i(TAG, "Discovery cache has no $key entry — rescanning")
+                    return false
+                }
         }
-        if (runnableClass == null) return false
-        val adsOptOutClass = try {
-            MethodCache.loadClass(context, AdsOptOutHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        // A cache written before M2.6 lacks the ads-opt-out class; treat that
-        // as a miss so the full scan re-runs and re-caches with the new key.
-        if (adsOptOutClass == null) {
-            L.i(TAG, "Discovery cache predates ads-opt-out hook — rescanning")
+        /** The cached value, or null when the anchor wasn't found on this build. */
+        fun found(key: String): String? = states.getValue(key).takeIf { it != ABSENT }
+
+        if (states[FeedGuardHook.CACHE_KEY] == FeedGuardHook.RETRY) {
+            L.i(TAG, "Feed guard discovery failed last time — rescanning")
             return false
         }
-        val playerClass = try {
-            MethodCache.loadClass(context, DownloadHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        // Same for a pre-M4 cache: the player-container class is needed for
-        // the download capture hook.
-        if (playerClass == null) {
-            L.i(TAG, "Discovery cache predates download hook — rescanning")
-            return false
-        }
-        val mediaSetupClass = try {
-            MethodCache.loadClass(context, DownloadHook.MEDIA_CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        // Same for a pre-M4b cache: the media-setup controller class.
-        if (mediaSetupClass == null) {
-            L.i(TAG, "Discovery cache predates media-setup hook — rescanning")
-            return false
-        }
-        val contextualStoryState = try {
-            MethodCache.loadClass(context, ContextualDownloadHook.STORY_CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        val contextualReelState = try {
-            MethodCache.loadClass(context, ContextualDownloadHook.REEL_CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (contextualStoryState == null || contextualReelState == null) {
-            L.i(TAG, "Discovery cache predates contextual downloader — rescanning")
-            return false
-        }
-        if (contextualStoryState != "absent" &&
-            contextualStoryState != ContextualDownloadHook.STORY_CACHE_VERSION
-        ) {
+        val storyState = found(ContextualDownloadHook.STORY_CACHE_KEY)
+        if (storyState != null && storyState != ContextualDownloadHook.STORY_CACHE_VERSION) {
             L.i(TAG, "Contextual story cache predates native-menu hook — rescanning")
             return false
         }
-        if (ContextualDownloadHook.reelCacheNeedsRescan(contextualReelState)) {
+        val reelState = states.getValue(ContextualDownloadHook.REEL_CACHE_KEY)
+        if (ContextualDownloadHook.reelCacheNeedsRescan(reelState)) {
             L.i(TAG, "Contextual reel cache expired or predates native-sidebar hook — rescanning")
             return false
         }
-        if (!ContextualDownloadHook.isReelAbsent(contextualReelState) &&
-            methods[ContextualDownloadHook.REEL_CACHE_KEY]?.size != 4
-        ) {
+        val reelAbsent = ContextualDownloadHook.isReelAbsent(reelState)
+        if (!reelAbsent && methods[ContextualDownloadHook.REEL_CACHE_KEY]?.size != 4) {
             L.i(TAG, "Contextual reel cache missing native-sidebar methods — rescanning")
             return false
         }
-        // Same for a pre-M2.7 cache: the story-viewer render methods. The
-        // class-map entry doubles as a discovery outcome sentinel — "absent"
-        // means the anchor wasn't found on this FB build (no methods to
-        // cache), which must NOT trigger a rescan on every launch.
-        val storyViewerState = try {
-            MethodCache.loadClass(context, StoryFeedViewerHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
+
+        /** Installs from a hook's cached class-map value, unless its anchor is absent. */
+        fun <T> fromClass(key: String, name: String, install: (String) -> T): T? {
+            val state = found(key)
+            if (state == null) L.i(TAG, "$name anchor not found on this build — skipping")
+            return state?.let { attempt(name) { install(it) } }
         }
-        if (storyViewerState == null) {
-            L.i(TAG, "Discovery cache predates story-viewer hook — rescanning")
-            return false
-        }
-        // Same for a pre-M2.8 cache: the hide-seen-story setup methods.
-        val hideSeenState = try {
-            MethodCache.loadClass(context, HideSeenStoryHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (hideSeenState == null) {
-            L.i(TAG, "Discovery cache predates hide-seen-story hook — rescanning")
-            return false
-        }
-        // Same for a pre-dark-mode cache: the theme getter methods.
-        val darkState = try {
-            MethodCache.loadClass(context, DarkModeHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (darkState == null) {
-            L.i(TAG, "Discovery cache predates dark-mode hook — rescanning")
-            return false
-        }
-        val amoledResolverState = try {
-            MethodCache.loadClass(context, AmoledThemeHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (amoledResolverState == null) {
-            L.i(TAG, "Discovery cache predates AMOLED view resolver — rescanning")
-            return false
-        }
-        // Same for a pre-auto-refresh cache: the refresh blocker methods.
-        val refreshState = try {
-            MethodCache.loadClass(context, AutoRefreshHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (refreshState == null) {
-            L.i(TAG, "Discovery cache predates auto-refresh hook — rescanning")
-            return false
-        }
-        // Same for a pre-stories-tray cache: the addStoriesAdapter method.
-        val trayState = try {
-            MethodCache.loadClass(context, StoriesTrayHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (trayState == null) {
-            L.i(TAG, "Discovery cache predates stories-tray hook — rescanning")
-            return false
-        }
-        // Same for a pre-M5 cache: the player-controller class shared by the
-        // video-resume and background-playback hooks.
-        val videoPlayerState = try {
-            MethodCache.loadClass(context, VideoResumeHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (videoPlayerState == null) {
-            L.i(TAG, "Discovery cache predates video-playback hooks — rescanning")
-            return false
-        }
-        val backgroundState = try {
-            MethodCache.loadClass(context, BackgroundPlaybackHook.CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (backgroundState == null) {
-            L.i(TAG, "Discovery cache predates background-playback hook — rescanning")
-            return false
-        }
-        // Same for a pre-v1.10 cache: the DexKit-resolved player members (the
-        // position getter and pause methods) must be cached too, or the
-        // structural hooks silently degrade on the cache fast-path.
-        val positionState = try {
-            MethodCache.loadClass(context, VideoResumeHook.POSITION_CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (positionState == null) {
-            L.i(TAG, "Discovery cache predates position-getter key — rescanning")
-            return false
-        }
-        val pauseState = try {
-            MethodCache.loadClass(context, BackgroundPlaybackHook.PAUSE_CACHE_KEY)
-        } catch (t: Throwable) {
-            L.w(TAG, "discovery cache class read failed", t); null
-        }
-        if (pauseState == null) {
-            L.i(TAG, "Discovery cache predates pause-method key — rescanning")
-            return false
-        }
-        // Same for the ported ad guards (marketplace, game ads, feed guard):
-        // each caches its discovered classes in the
-        // shared class map, so a cache written before a port lacks that
-        // hook's entry.
-        if (!MarketplaceAdsHook.cachePresent(context) ||
-            !GameAdsHook.cachePresent(context) ||
-            !FeedGuardHook.cachePresent(context)
-        ) {
-            L.i(TAG, "Discovery cache predates a ported ad guard — rescanning")
-            return false
+        fun fromMethods(key: String, name: String, install: (List<Method>) -> Unit) {
+            fromClass(key, name) { install(methods[key].orEmpty()) }
         }
 
         L.i(TAG, "Discovery cache HIT: ${methods.size} target(s), installing without DexKit")
         try {
             AdFilterHook.init(context)
             AdFilterHook.install(this, AdTargets.all, methods)
-            runCatching {
+            attempt("Banner scan") {
                 // The banner class set has its own prefs cache; bridge is only
                 // needed when that cache is empty (first launch).
                 AdFilterHook.installBannerScan(this, null, classLoader, context)
-            }.onFailure { L.e(TAG, "Banner scan failed", it) }
-            if (runnableClass != "absent") {
-                runCatching {
-                    NewsfeedFilterHook.init(context)
-                    val feedReady = NewsfeedFilterHook.installCached(this, classLoader, runnableClass)
-                    if (!feedReady) {
-                        L.w(TAG, "Cached classic-feed hook invalid — rediscovering next FB start")
-                        MethodCache.invalidateClass(context, "feed.processNewStories")
-                    }
-                }.onFailure { L.e(TAG, "Newsfeed filter installation failed", it) }
-            } else {
-                L.i(TAG, "Newsfeed Runnable anchor not found on this build — skipping")
             }
-            adsOptOutClass.takeIf { it != "absent" }?.let {
-                runCatching {
-                    AdsOptOutHook.installCached(this, classLoader, it)
-                }.onFailure { L.e(TAG, "Ads opt-out installation failed", it) }
+            fromClass(FEED_RUNNABLE_KEY, "Newsfeed filter") {
+                NewsfeedFilterHook.init(context)
+                if (!NewsfeedFilterHook.installCached(this, classLoader, it)) {
+                    L.w(TAG, "Cached classic-feed hook invalid — rediscovering next FB start")
+                    MethodCache.invalidateClass(context, FEED_RUNNABLE_KEY)
+                }
             }
-            MarketplaceAdsHook.installFromCache(this, classLoader, context)
-            GameAdsHook.installFromCache(this, classLoader, context)
+            fromClass(AdsOptOutHook.CACHE_KEY, "Ads opt-out") {
+                AdsOptOutHook.installCached(this, classLoader, it)
+            }
+            fromClass(MarketplaceAdsHook.CACHE_KEY, "Marketplace ads") {
+                MarketplaceAdsHook.installCached(this, classLoader, it.split(',').toSet())
+            }
+            fromClass(GameAdsHook.CACHE_KEY, "Game ads") {
+                GameAdsHook.installCached(this, classLoader, context, it.split(',').toSet())
+            }
             FeedGuardHook.installFromCache(this, classLoader, context)
-            if (storyViewerState != "absent") {
-                runCatching {
-                    StoryFeedViewerHook.installCached(this, methods[StoryFeedViewerHook.CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "Story viewer installation failed", it) }
-            } else {
-                L.i(TAG, "Story viewer anchor not found on this build — skipping")
+            fromMethods(StoryFeedViewerHook.CACHE_KEY, "Story viewer") {
+                StoryFeedViewerHook.installCached(this, it)
             }
-            if (hideSeenState != "absent") {
-                runCatching {
-                    HideSeenStoryHook.installCached(this, methods[HideSeenStoryHook.CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "Hide-seen-story installation failed", it) }
-            } else {
-                L.i(TAG, "Hide-seen-story anchor not found on this build — skipping")
+            fromMethods(HideSeenStoryHook.CACHE_KEY, "Hide-seen-story") {
+                HideSeenStoryHook.installCached(this, it)
             }
-            if (darkState != "absent") {
-                runCatching {
-                    DarkModeHook.installCached(this, methods[DarkModeHook.CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "Dark-mode installation failed", it) }
-            } else {
-                L.i(TAG, "Dark-mode anchor not found on this build — skipping")
+            fromMethods(DarkModeHook.CACHE_KEY, "Dark-mode") {
+                DarkModeHook.installCached(this, it)
             }
-            if (amoledResolverState != "absent") {
-                runCatching {
-                    AmoledThemeHook.installViewResolverCached(
-                        this, methods[AmoledThemeHook.CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "AMOLED view resolver installation failed", it) }
-            } else {
-                L.i(TAG, "AMOLED view resolver not found on this build — skipping")
+            fromMethods(AmoledThemeHook.CACHE_KEY, "AMOLED view resolver") {
+                AmoledThemeHook.installViewResolverCached(this, it)
             }
-            if (refreshState != "absent") {
-                runCatching {
-                    AutoRefreshHook.installCached(this, methods[AutoRefreshHook.CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "Auto-refresh installation failed", it) }
-            } else {
-                L.i(TAG, "Auto-refresh anchor not found on this build — skipping")
+            fromMethods(AutoRefreshHook.CACHE_KEY, "Auto-refresh") {
+                AutoRefreshHook.installCached(this, it)
             }
-            if (trayState != "absent") {
-                runCatching {
-                    StoriesTrayHook.installCached(this, methods[StoriesTrayHook.CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "Stories-tray installation failed", it) }
-            } else {
-                L.i(TAG, "Stories-tray anchor not found on this build — skipping")
+            fromMethods(StoriesTrayHook.CACHE_KEY, "Stories-tray") {
+                StoriesTrayHook.installCached(this, it)
             }
-            playerClass.takeIf { it != "absent" }?.let {
-                runCatching {
-                    DownloadHook.installCached(this, classLoader, it)
-                }.onFailure { L.e(TAG, "Download hook installation failed", it) }
+            fromClass(DownloadHook.CACHE_KEY, "Download hook") {
+                DownloadHook.installCached(this, classLoader, it)
             }
-            mediaSetupClass.takeIf { it != "absent" }?.let {
-                runCatching {
-                    DownloadHook.installMediaSetupCached(this, classLoader, it)
-                }.onFailure { L.e(TAG, "Media-setup hook installation failed", it) }
+            fromClass(DownloadHook.MEDIA_CACHE_KEY, "Media-setup hook") {
+                DownloadHook.installMediaSetupCached(this, classLoader, it)
             }
-            if (contextualStoryState != "absent") {
-                runCatching {
-                    ContextualDownloadHook.installStoryCached(
-                        this, methods[ContextualDownloadHook.STORY_CACHE_KEY].orEmpty())
-                }.onFailure { L.e(TAG, "Contextual story download installation failed", it) }
+            fromMethods(ContextualDownloadHook.STORY_CACHE_KEY, "Contextual story download") {
+                ContextualDownloadHook.installStoryCached(this, it)
             }
-            if (!ContextualDownloadHook.isReelAbsent(contextualReelState)) {
-                val installed = runCatching {
+            if (!reelAbsent) {
+                val installed = attempt("Contextual reel download") {
                     ContextualDownloadHook.installReelsCached(
                         this,
                         classLoader,
                         methods[ContextualDownloadHook.REEL_CACHE_KEY].orEmpty(),
-                        contextualReelState,
+                        reelState,
                     )
-                }.onFailure { L.e(TAG, "Contextual reel download installation failed", it) }
-                    .getOrDefault(false)
+                } ?: false
                 if (!installed) {
                     // Other hooks are already active: rescanning everything
                     // right here could duplicate them. Invalidate just this
@@ -626,24 +498,18 @@ class ModuleMain : XposedModule() {
                     MethodCache.invalidateClass(context, ContextualDownloadHook.REEL_CACHE_KEY)
                 }
             }
-            if (videoPlayerState != "absent") {
-                runCatching {
-                    VideoResumeHook.init(context)
-                    // Background playback first, then resume: the stale-seek
-                    // clamp must run before the resume's seek observer (the
-                    // mod registered them at default priority vs 10000).
-                    if (backgroundState != "absent") {
-                        val cachedPauses = pauseState.takeIf { it != "absent" }
-                            ?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-                        BackgroundPlaybackHook.installCached(
-                            this, classLoader, videoPlayerState, context, cachedPauses)
-                    }
-                    VideoResumeHook.installCached(
-                        this, classLoader, videoPlayerState,
-                        positionState.takeIf { it != "absent" })
-                }.onFailure { L.e(TAG, "Video playback hooks installation failed", it) }
-            } else {
-                L.i(TAG, "Video player anchor not found on this build — skipping")
+            fromClass(VideoResumeHook.CACHE_KEY, "Video playback hooks") { player ->
+                VideoResumeHook.init(context)
+                // Background playback first, then resume: the stale-seek
+                // clamp must run before the resume's seek observer (the
+                // mod registered them at default priority vs 10000).
+                if (found(BackgroundPlaybackHook.CACHE_KEY) != null) {
+                    val pauses = found(BackgroundPlaybackHook.PAUSE_CACHE_KEY)
+                        ?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+                    BackgroundPlaybackHook.install(this, classLoader, player, context, pauses)
+                }
+                VideoResumeHook.hookPlayerClass(
+                    this, classLoader, player, found(VideoResumeHook.POSITION_CACHE_KEY))
             }
             L.i(TAG, "Hooks installed from cache")
             return true
@@ -708,124 +574,114 @@ class ModuleMain : XposedModule() {
         }
     }
 
-    /** Discovers and installs the M2 ad-filter hooks (feed + video + banner). */
+    /** Discovers and installs the DexKit-resolved hooks, then caches the results. */
     private fun installAdFilters(bridge: DexKitBridge, classLoader: ClassLoader, context: Context) {
         try {
             AdFilterHook.init(context)
 
-            val discovery = Discovery()
             val targets = AdTargets.all
-            val reports = discovery.discover(bridge, classLoader, targets)
-            val methods = reports
+            val methods = Discovery().discover(bridge, classLoader, targets)
                 .filter { it.status == Discovery.Status.FOUND }
                 .associate { it.key to it.methods }
             AdFilterHook.install(this, targets, methods)
 
-            runCatching {
+            attempt("Banner scan") {
                 AdFilterHook.installBannerScan(this, bridge, classLoader, context)
-            }.onFailure { L.e(TAG, "Banner scan failed", it) }
+            }
+
+            // Methods per cache key; null when a hook found nothing on this
+            // build. The class map records that as [ABSENT].
+            val found = linkedMapOf<String, List<Method>?>()
 
             // M2.5: newsfeed content filter (mod's content-filter installer,
             // category-based row removal on the processNewStories Runnable).
-            var runnableClass: String? = null
-            runCatching {
+            val runnableClass = attempt("Newsfeed filter") {
                 NewsfeedFilterHook.init(context)
-                runnableClass = NewsfeedFilterHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Newsfeed filter installation failed", it) }
+                NewsfeedFilterHook.install(this, bridge, classLoader)
+            }
 
             // M2.6: ads-opt-out spoof (mod's EQRQ hook #1, X.1wO.A03 →
             // Boolean.TRUE): makes FB itself believe an ad-free session is
             // active, so sponsored content — incl. story-tray ads — is never
             // served.
-            var adsOptOutClass: String? = null
-            runCatching {
-                adsOptOutClass = AdsOptOutHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Ads opt-out installation failed", it) }
+            val adsOptOutClass = attempt("Ads opt-out") {
+                AdsOptOutHook.install(this, bridge, classLoader)
+            }
 
             // M2.7: stories-in-feed viewer render block (mod's N38Ias3
             // callback, X.91I.A17 → null), gated on the stories-in-feed
             // toggle (mod: Story24hInNewsFeed) — same pref as the feed
             // filter's MULTI_FB_STORIES_TRAY category.
-            var storyViewerMethods: List<Method>? = null
-            runCatching {
-                storyViewerMethods = StoryFeedViewerHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Story viewer hook installation failed", it) }
+            found[StoryFeedViewerHook.CACHE_KEY] = attempt("Story viewer hook") {
+                StoryFeedViewerHook.install(this, bridge, classLoader)
+            }
 
             // M2.8: hide-seen-story block (mod's edEtjRgj callback, X.AI9.A0F
             // → null), gated on the mod's hideSeenStory toggle. X.AI9 =
             // StoryViewerFragment (real name survives via
             // __redex_internal_original_name); the anchor literal sits inside
             // the hooked setup method itself.
-            var hideSeenMethods: List<Method>? = null
-            runCatching {
-                hideSeenMethods = HideSeenStoryHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Hide-seen-story installation failed", it) }
+            found[HideSeenStoryHook.CACHE_KEY] = attempt("Hide-seen-story") {
+                HideSeenStoryHook.install(this, bridge, classLoader)
+            }
 
             // Dark mode, theme-manager arm (mod's hzCa installer on
             // X.1XO.A04 → ThemePreferences.isDarkMode forced true).
-            var darkMethods: List<Method>? = null
-            runCatching {
-                darkMethods = DarkModeHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Dark-mode hook installation failed", it) }
+            found[DarkModeHook.CACHE_KEY] = attempt("Dark-mode hook") {
+                DarkModeHook.install(this, bridge, classLoader)
+            }
 
             // Morphe AMOLED route 1: discover the obfuscated FDS resolver
             // reached by ordinary Android Views from stable FdsColorScheme.
-            var amoledResolverMethods: List<Method>? = null
-            runCatching {
-                amoledResolverMethods =
-                    AmoledThemeHook.discoverViewResolver(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "AMOLED view resolver discovery failed", it) }
+            found[AmoledThemeHook.CACHE_KEY] = attempt("AMOLED view resolver") {
+                AmoledThemeHook.discoverViewResolver(this, bridge, classLoader)
+            }
 
             // M2.9: News Feed auto-refresh block (mod's AdjzonOq installer on
             // the four refresh trigger methods, gated on swNewsFeedAutoReload —
             // each blocker skips the original entirely).
-            var autoRefreshMethods: List<Method>? = null
-            runCatching {
-                autoRefreshMethods = AutoRefreshHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Auto-refresh hook installation failed", it) }
+            found[AutoRefreshHook.CACHE_KEY] = attempt("Auto-refresh hook") {
+                AutoRefreshHook.install(this, bridge, classLoader)
+            }
 
             // M2.10: stories-tray hide (mod's JvXX installer nulling
             // X.2dd.addStoriesAdapter so the tray adapter never joins the
             // feed's adapter list), gated on the hideTagStory toggle.
-            var trayMethods: List<Method>? = null
-            runCatching {
-                trayMethods = StoriesTrayHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Stories-tray hook installation failed", it) }
+            found[StoriesTrayHook.CACHE_KEY] = attempt("Stories-tray hook") {
+                StoriesTrayHook.install(this, bridge, classLoader)
+            }
 
             // M4: media download capture hook (mod's oRfibdnyvv3dEUIoNSY0$Hk8o
             // installer on the RichVideoPlayer container).
-            var playerClass: String? = null
-            runCatching {
-                playerClass = DownloadHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Download hook installation failed", it) }
+            val playerClass = attempt("Download hook") {
+                DownloadHook.install(this, bridge, classLoader)
+            }
 
             // M4b: 576-renamed capture site — the video-setup controller that
             // BUILDS the {GraphQLMedia=…, NeedCenteringKey=…} map the mod's
             // callback regexed (C90164w8 in 576.0.0.42.73).
-            var mediaSetupClass: String? = null
-            runCatching {
-                mediaSetupClass = DownloadHook.installMediaSetup(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Media-setup hook installation failed", it) }
+            val mediaSetupClass = attempt("Media-setup hook") {
+                DownloadHook.installMediaSetup(this, bridge, classLoader)
+            }
 
             // Morphe-style native download actions. Stories reuse Facebook's
             // Save row; reels append a real button to Facebook's own sidebar.
-            var contextualDownloads: ContextualDownloadHook.Result? = null
-            runCatching {
-                contextualDownloads = ContextualDownloadHook.install(this, bridge, classLoader)
-            }.onFailure { L.e(TAG, "Contextual download installation failed", it) }
+            val contextualDownloads = attempt("Contextual download") {
+                ContextualDownloadHook.install(this, bridge, classLoader)
+            }
 
             // M5: video playback trio, resume + background arms (mod:
             // qV2f0EclUxE76gtr3YEb + nlYTzRDfkAYF5jojqBcx). Both hook the
             // same player controller (X.4Qc = FbGrootPlayer, found via the
             // "FbGrootPlayer.pause" quicklog literal); the floating player
-            // (kRbFm7USGDhCvFgJ8BvY) is deferred — see the feature matrix.
+            // (kRbFm7USGDhCvFgJ8BvY) is not ported.
             // Background installs first so its Dz2 clamp runs before the
             // resume observer (mod priority: default vs 10000).
             var videoPlayerClass: String? = null
             var backgroundInstalled = false
             var positionName: String? = null
             var pauseNames: List<String> = emptyList()
-            runCatching {
+            attempt("Video playback hooks") {
                 VideoResumeHook.init(context)
                 val ctl = VideoResumeHook.findPlayerClass(bridge)
                 if (ctl != null) {
@@ -839,82 +695,56 @@ class ModuleMain : XposedModule() {
                         videoPlayerClass = ctl
                     }
                 }
-            }.onFailure { L.e(TAG, "Video playback hooks installation failed", it) }
+            }
 
-            // Ported ad guards from the pre-rewrite module: marketplace ads,
-            // game ads/rewards, and the CSR-experiment feed filter. Each owns discovery +
-            // install and returns its class-map entry for the shared
-            // discovery cache.
-            val marketplaceCacheEntry =
-                MarketplaceAdsHook.installAndCache(this, bridge, classLoader, context)
-            val gameAdsCacheEntry =
-                GameAdsHook.installAndCache(this, bridge, classLoader, context)
-            val feedGuardCacheEntry =
-                FeedGuardHook.installAndCache(this, bridge, classLoader, context)
+            val classes = buildMap {
+                // Every REQUIRED_CACHE_KEYS entry must be written here: without
+                // it each launch is a miss and rescans.
+                for ((key, hooked) in found) put(key, if (hooked != null) CACHED else ABSENT)
+                put(FEED_RUNNABLE_KEY, runnableClass ?: ABSENT)
+                put(AdsOptOutHook.CACHE_KEY, adsOptOutClass ?: ABSENT)
+                put(DownloadHook.CACHE_KEY, playerClass ?: ABSENT)
+                put(DownloadHook.MEDIA_CACHE_KEY, mediaSetupClass ?: ABSENT)
+                put(
+                    ContextualDownloadHook.STORY_CACHE_KEY,
+                    if (contextualDownloads?.storyMethods != null)
+                        ContextualDownloadHook.STORY_CACHE_VERSION
+                    else ABSENT,
+                )
+                put(
+                    ContextualDownloadHook.REEL_CACHE_KEY,
+                    contextualDownloads?.reelMetadata
+                        ?: ContextualDownloadHook.reelDiscoveryFailedEntry(),
+                )
+                put(VideoResumeHook.CACHE_KEY, videoPlayerClass ?: ABSENT)
+                put(BackgroundPlaybackHook.CACHE_KEY, if (backgroundInstalled) CACHED else ABSENT)
+                put(VideoResumeHook.POSITION_CACHE_KEY, positionName ?: ABSENT)
+                put(BackgroundPlaybackHook.PAUSE_CACHE_KEY,
+                    pauseNames.joinToString(",").ifEmpty { ABSENT })
+                // Ported ad guards from the pre-rewrite module: marketplace
+                // ads, game ads/rewards, and the CSR-experiment feed filter.
+                // Each entry is a class CSV, or [ABSENT].
+                put(MarketplaceAdsHook.CACHE_KEY,
+                    attempt("Marketplace ads") {
+                        MarketplaceAdsHook.install(this@ModuleMain, bridge, classLoader)
+                    }.orEmpty().joinToString(",").ifEmpty { ABSENT })
+                put(GameAdsHook.CACHE_KEY,
+                    attempt("Game ads") {
+                        GameAdsHook.install(this@ModuleMain, bridge, classLoader, context)
+                    }.orEmpty().joinToString(",").ifEmpty { ABSENT })
+                put(FeedGuardHook.CACHE_KEY,
+                    FeedGuardHook.installAndCache(this@ModuleMain, bridge, classLoader, context))
+            }
+            found[ContextualDownloadHook.STORY_CACHE_KEY] = contextualDownloads?.storyMethods
+            found[ContextualDownloadHook.REEL_CACHE_KEY] = contextualDownloads?.reelMethods
 
             // Cache everything so the next launch of this FB version skips the
             // minutes-long DexKit scan and installs hooks in ~1s.
             runCatching {
                 MethodCache.store(
                     context,
-                    methods + buildMap {
-                        storyViewerMethods?.let { put(StoryFeedViewerHook.CACHE_KEY, it) }
-                        hideSeenMethods?.let { put(HideSeenStoryHook.CACHE_KEY, it) }
-                        darkMethods?.let { put(DarkModeHook.CACHE_KEY, it) }
-                        amoledResolverMethods?.let { put(AmoledThemeHook.CACHE_KEY, it) }
-                        autoRefreshMethods?.let { put(AutoRefreshHook.CACHE_KEY, it) }
-                        trayMethods?.let { put(StoriesTrayHook.CACHE_KEY, it) }
-                        contextualDownloads?.storyMethods?.let {
-                            put(ContextualDownloadHook.STORY_CACHE_KEY, it)
-                        }
-                        contextualDownloads?.reelMethods?.let {
-                            put(ContextualDownloadHook.REEL_CACHE_KEY, it)
-                        }
-                    },
-                    buildMap {
-                        // These four are required on the cache-hit path, so a
-                        // NOT_FOUND anchor needs the "absent" sentinel too:
-                        // without it every launch is a miss and rescans.
-                        put("feed.processNewStories", runnableClass ?: "absent")
-                        put(AdsOptOutHook.CACHE_KEY, adsOptOutClass ?: "absent")
-                        put(DownloadHook.CACHE_KEY, playerClass ?: "absent")
-                        put(DownloadHook.MEDIA_CACHE_KEY, mediaSetupClass ?: "absent")
-                        put(
-                            ContextualDownloadHook.STORY_CACHE_KEY,
-                            if (contextualDownloads?.storyMethods != null)
-                                ContextualDownloadHook.STORY_CACHE_VERSION
-                            else "absent",
-                        )
-                        put(
-                            ContextualDownloadHook.REEL_CACHE_KEY,
-                            contextualDownloads?.reelMetadata
-                                ?: ContextualDownloadHook.reelDiscoveryFailedEntry(),
-                        )
-                        videoPlayerClass?.let { put(VideoResumeHook.CACHE_KEY, it) }
-                        // "absent" records a NOT_FOUND anchor so later launches
-                        // skip the hook instead of rescanning forever.
-                        put(StoryFeedViewerHook.CACHE_KEY, if (storyViewerMethods != null) "cached" else "absent")
-                        put(HideSeenStoryHook.CACHE_KEY, if (hideSeenMethods != null) "cached" else "absent")
-                        put(DarkModeHook.CACHE_KEY, if (darkMethods != null) "cached" else "absent")
-                        put(AmoledThemeHook.CACHE_KEY,
-                            if (amoledResolverMethods != null) "cached" else "absent")
-                        put(AutoRefreshHook.CACHE_KEY, if (autoRefreshMethods != null) "cached" else "absent")
-                        put(StoriesTrayHook.CACHE_KEY, if (trayMethods != null) "cached" else "absent")
-                        // The resume key holds the class NAME (like the
-                        // download keys above); "absent" doubles as sentinel.
-                        if (videoPlayerClass == null) put(VideoResumeHook.CACHE_KEY, "absent")
-                        put(BackgroundPlaybackHook.CACHE_KEY, if (backgroundInstalled) "cached" else "absent")
-                        // DexKit-resolved player members; "absent" keeps a
-                        // failed resolution from forcing a rescan every launch.
-                        put(VideoResumeHook.POSITION_CACHE_KEY, positionName ?: "absent")
-                        put(BackgroundPlaybackHook.PAUSE_CACHE_KEY,
-                            pauseNames.joinToString(",").ifEmpty { "absent" })
-                        // Ported ad guards: role-prefixed class CSVs (or the
-                        // "absent" sentinel — see each hook's installAndCache).
-                        put(MarketplaceAdsHook.CACHE_KEY, marketplaceCacheEntry)
-                        put(GameAdsHook.CACHE_KEY, gameAdsCacheEntry)
-                        put(FeedGuardHook.CACHE_KEY, feedGuardCacheEntry)
-                    },
+                    methods + found.mapNotNull { (key, hooked) -> hooked?.let { key to it } },
+                    classes,
                 )
                 L.i(TAG, "Discovery results cached for this FB version")
             }.onFailure { L.w(TAG, "Failed to cache discovery results", it) }
