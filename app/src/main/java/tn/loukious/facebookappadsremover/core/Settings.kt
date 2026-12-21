@@ -95,6 +95,10 @@ object Settings {
      *  stays armed when this is off; copied-link downloads still work. */
     const val DOWNLOAD_SHOW_ICON = "download.showIcon"
 
+    /** Show contextual reel/story Repost-to-Page buttons. Default FALSE since
+     *  Repost only posts to Facebook Pages managed by the signed-in account. */
+    const val DOWNLOAD_SHOW_REPOST = "download.showRepost"
+
     /** Quick download via copied link — the clipboard trigger arm
      *  (mod: taiNhanh, `l6gJTzHczDDiahs77aMq` on setPrimaryClip, encrypted
      *  pref `app.telegram.bemai3012_taiNhanh`). Default FALSE: the mod's

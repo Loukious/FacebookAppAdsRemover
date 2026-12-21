@@ -438,7 +438,7 @@ object DownloadHook {
 
     /** Native reel-sidebar entry point for the existing Page repost flow. */
     fun openReelRepost(context: Context?, playerHost: Any?): Boolean {
-        if (!Settings.getBoolean(Settings.DOWNLOAD_SHOW_ICON, true)) return false
+        if (!Settings.getBoolean(Settings.DOWNLOAD_SHOW_REPOST, false)) return false
         val videoId = videoIdFromPlayerParamsIn(playerHost) ?: return false
         val data = videoById(videoId) ?: return false
         val activity = context as? Activity ?: currentActivity ?: return false
@@ -462,7 +462,7 @@ object DownloadHook {
 
     /** Story three-dot entry point for the existing Page repost flow. */
     fun openStoryRepost(context: Context?, storyCard: Any?): Boolean {
-        if (!Settings.getBoolean(Settings.DOWNLOAD_SHOW_ICON, true)) return false
+        if (!Settings.getBoolean(Settings.DOWNLOAD_SHOW_REPOST, false)) return false
         val data = storyVideoData(storyCard) ?: return false
         val activity = context as? Activity ?: currentActivity ?: return false
         main.post { Repost.open(activity, data) }

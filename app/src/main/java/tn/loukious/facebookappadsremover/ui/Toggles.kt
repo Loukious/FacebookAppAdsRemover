@@ -131,6 +131,7 @@ val TOGGLE_ICONS: Map<String, Int> = mapOf(
     Settings.LINKS_CLEAN_URL to R.drawable.ic_link,
     Settings.DOWNLOAD_USE_BROWSER to R.drawable.ic_open_in_new,
     Settings.DOWNLOAD_SHOW_ICON to R.drawable.ic_download,
+    Settings.DOWNLOAD_SHOW_REPOST to R.drawable.ic_open_in_new,
     Settings.DOWNLOAD_CLIPBOARD to R.drawable.ic_clipboard,
     Settings.VIDEO_RESUME to R.drawable.ic_history,
     Settings.VIDEO_BACKGROUND to R.drawable.ic_headphones,
@@ -375,6 +376,12 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
             "Show download buttons",
             "Add a Download button to reels and a Save option to stories",
             true,
+        ),
+        ToggleSpec(
+            Settings.DOWNLOAD_SHOW_REPOST,
+            "Show repost buttons",
+            "Add a Repost button to reels and stories to post videos to a Facebook Page you manage",
+            false,
         ),
         ToggleSpec(
             Settings.DOWNLOAD_CLIPBOARD,

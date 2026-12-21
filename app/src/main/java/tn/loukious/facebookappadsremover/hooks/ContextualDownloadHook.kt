@@ -349,7 +349,7 @@ object ContextualDownloadHook {
             storyMenuDepth.set(previous + 1)
             return try {
                 val result = chain.proceed()
-                if (Settings.getBoolean(Settings.DOWNLOAD_SHOW_ICON, true)) {
+                if (Settings.getBoolean(Settings.DOWNLOAD_SHOW_REPOST, false)) {
                     val owner = chain.thisObject
                     if (owner != null) {
                         runCatching { appendStoryRepost(chain, owner) }
@@ -681,10 +681,12 @@ object ContextualDownloadHook {
 
     private object ReelAssemblyHook : Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
-            if (!Settings.getBoolean(Settings.DOWNLOAD_SHOW_ICON, true)) return chain.proceed()
+            val showDownload = Settings.getBoolean(Settings.DOWNLOAD_SHOW_ICON, true)
+            val showRepost = Settings.getBoolean(Settings.DOWNLOAD_SHOW_REPOST, false)
+            if (!showDownload && !showRepost) return chain.proceed()
             val call = reelCall.get() ?: return chain.proceed()
             if (!call.injected) {
-                runCatching { injectNativeReelButtons(chain, call) }
+                runCatching { injectNativeReelButtons(chain, call, showDownload, showRepost) }
                     .onFailure { L.w(TAG, "native reel button injection failed", it) }
             }
             return chain.proceed()
@@ -702,7 +704,12 @@ object ContextualDownloadHook {
         }
     }
 
-    private fun injectNativeReelButtons(chain: XposedInterface.Chain, call: ReelCall) {
+    private fun injectNativeReelButtons(
+        chain: XposedInterface.Chain,
+        call: ReelCall,
+        showDownload: Boolean,
+        showRepost: Boolean,
+    ) {
         val runtime = reelRuntime ?: return
         val assemblyTypes = runtime.assembly.parameterTypes
         val buttonListIndex = assemblyTypes.indexOfFirst { it.name == "java.util.List" }
@@ -720,28 +727,38 @@ object ContextualDownloadHook {
             L.w(TAG, "reel sidebar reached assembly before any button factory call")
             return
         }
-        val downloadIcon = runtime.iconField.get(null) ?: return
-        val downloadButton = buildNativeButton(
-            runtime, template, context, player, ReelAction.DOWNLOAD, downloadIcon) ?: return
-        val downloadMarker = runtime.marker.invoke(null, downloadIcon) ?: return
-        buttons.add(downloadButton)
-        markers.add(downloadMarker)
-        L.i(TAG, "native Download button appended to reel sidebar")
-
-        val repostIcon = enumConstant(runtime.iconField.type, REEL_REPOST_ICON_NAME)
-        if (repostIcon != null) {
-            val repostButton = buildNativeButton(
-                runtime, template, context, player, ReelAction.REPOST, repostIcon)
-            val repostMarker = runtime.marker.invoke(null, repostIcon)
-            if (repostButton != null && repostMarker != null) {
-                buttons.add(repostButton)
-                markers.add(repostMarker)
-                L.i(TAG, "native Repost button appended to reel sidebar")
+        var appended = false
+        if (showDownload) {
+            val downloadIcon = runtime.iconField.get(null)
+            val downloadButton = downloadIcon?.let {
+                buildNativeButton(runtime, template, context, player, ReelAction.DOWNLOAD, it)
             }
-        } else {
-            L.w(TAG, "reel Repost icon $REEL_REPOST_ICON_NAME not present")
+            val downloadMarker = downloadIcon?.let { runtime.marker.invoke(null, it) }
+            if (downloadButton != null && downloadMarker != null) {
+                buttons.add(downloadButton)
+                markers.add(downloadMarker)
+                appended = true
+                L.i(TAG, "native Download button appended to reel sidebar")
+            }
         }
-        call.injected = true
+
+        if (showRepost) {
+            val repostIcon = enumConstant(runtime.iconField.type, REEL_REPOST_ICON_NAME)
+            if (repostIcon != null) {
+                val repostButton = buildNativeButton(
+                    runtime, template, context, player, ReelAction.REPOST, repostIcon)
+                val repostMarker = runtime.marker.invoke(null, repostIcon)
+                if (repostButton != null && repostMarker != null) {
+                    buttons.add(repostButton)
+                    markers.add(repostMarker)
+                    appended = true
+                    L.i(TAG, "native Repost button appended to reel sidebar")
+                }
+            } else {
+                L.w(TAG, "reel Repost icon $REEL_REPOST_ICON_NAME not present")
+            }
+        }
+        if (appended) call.injected = true
     }
 
     private fun buildNativeButton(

@@ -232,7 +232,7 @@ object Repost {
         }
         if (pages.isEmpty()) {
             throw IllegalStateException(
-                "User token returned no Pages (or missing Page permission).")
+                "No managed Facebook Pages found on this account. Repost only posts to Facebook Pages you manage.")
         }
         return pages
     }
@@ -434,14 +434,6 @@ object Repost {
                 onError = { msg ->
                     busy = false
                     status.text = "Page load error: $msg"
-                    // Mod: a separate error popup (pO4Tj.T7Puc helper).
-                    if (pages.isEmpty() && !activity.isFinishing && !activity.isDestroyed) {
-                        AlertDialog.Builder(activity)
-                            .setTitle("Repost Facebook Video")
-                            .setMessage("Page load error: $msg")
-                            .setPositiveButton(android.R.string.ok, null)
-                            .show()
-                    }
                 })
         }
 
