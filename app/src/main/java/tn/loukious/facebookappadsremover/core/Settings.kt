@@ -157,6 +157,10 @@ object Settings {
      *  no-overlay variant changes audible behaviour, so it ships off. */
     const val VIDEO_BACKGROUND = "media.video.background"
 
+    /** Playback speed applied to every video that starts: "off" (Facebook's own,
+     *  the default), or a multiplier such as "1.5" or "2". */
+    const val VIDEO_SPEED = "media.video.speed"
+
     private var prefs: SharedPreferences? = null
     private var remote: SharedPreferences? = null
     /** Held here: preferences keep their listeners weakly. */
@@ -191,13 +195,15 @@ object Settings {
     fun getBoolean(key: String, default: Boolean): Boolean = readBoolean(prefs, key, default)
 
     /**
-     * Settings as saved now, for [defaults]' keys plus the keyword list. Unlike
-     * [getBoolean] this notices the first ever save while Facebook is running.
+     * Settings as saved now, for [defaults]' keys plus the keyword list and
+     * video speed. Unlike [getBoolean] this notices the first ever save while
+     * Facebook is running.
      */
     fun saved(defaults: Map<String, Boolean>): Map<String, Any> {
         val source = remote?.takeIf { it.all.isNotEmpty() } ?: prefs
         return defaults.mapValues { (key, default) -> readBoolean(source, key, default) } +
-            (FEED_KEYWORDS to readString(source, FEED_KEYWORDS, ""))
+            (FEED_KEYWORDS to readString(source, FEED_KEYWORDS, "")) +
+            (VIDEO_SPEED to readString(source, VIDEO_SPEED, "off"))
     }
 
     /** [onChange] may run on any thread. Call once, after [init]. */

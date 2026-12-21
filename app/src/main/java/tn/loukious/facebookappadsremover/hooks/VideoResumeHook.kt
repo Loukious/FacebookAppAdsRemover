@@ -116,7 +116,7 @@ object VideoResumeHook {
 
     private val main = Handler(Looper.getMainLooper())
 
-    /** The hooked methods (mod keeps one callback across all hooked methods). */
+    /** Hooks on the shared player, including speed when the controls are available. */
     private val hookHandles = ArrayList<XposedInterface.HookHandle>()
     private var lifecycleRegistered = false
 
@@ -323,9 +323,15 @@ object VideoResumeHook {
                     "params=${params != null}, position=${position != null})")
         }
 
+        // Speed needs the video ID and start event, even when the seek and
+        // position hooks are missing. Count it when deciding to cache the player.
+        if (params != null) {
+            VideoSpeedHook.install(module, cls, start, ::extractVideoId)?.let(hookHandles::add)
+        }
+
         L.i(TAG, "video-resume hooks installed on ${cls.name}: $installed method(s) " +
                 "(mod log: '[FacebookVideoResumeHook] - [VideoResume.txt] INIT_OK')")
-        return installed > 0
+        return hookHandles.isNotEmpty()
     }
 
     /**
