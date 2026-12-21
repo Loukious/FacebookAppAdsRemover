@@ -28,6 +28,10 @@ import java.util.concurrent.ConcurrentHashMap
  * - the refresh "because of the Back button" that follows the scroll does
  *   nothing, whether the fragment starts it or its data controller does.
  *
+ * When `FEED_AUTO_REFRESH_BLOCK` is on (even with `FEED_BACK_EXITS` off),
+ * the `BACK_BUTTON_MANUAL` refresh is also skipped so pressing Back does not
+ * reload the feed.
+ *
  * Nothing obfuscated is named. The fragment is recognised when it is created,
  * by the original class name Facebook's build leaves in every class
  * (`__redex_internal_original_name`); `onBackPressed`, `isAtTop` and
@@ -192,11 +196,12 @@ object BackExitHook {
         }
 
         fun refresh(chain: XposedInterface.Chain): Any? {
+            if (!isBackReason(chain.args.firstOrNull())) return chain.proceed()
+            val blockAutoRefresh = Settings.getBoolean(Settings.FEED_AUTO_REFRESH_BLOCK, false)
             val current = press.get()
             val moved = if (current == null) lastPressMovedToBack else current.movedToBack == true
-            if (!moved || !isBackReason(chain.args.firstOrNull()) ||
-                !Settings.getBoolean(Settings.FEED_BACK_EXITS, false)
-            ) {
+            val backExitBlock = moved && Settings.getBoolean(Settings.FEED_BACK_EXITS, false)
+            if (!blockAutoRefresh && !backExitBlock) {
                 return chain.proceed()
             }
             L.i(TAG, "Back refresh skipped: ${chain.executable.declaringClass.name}.${chain.executable.name}")

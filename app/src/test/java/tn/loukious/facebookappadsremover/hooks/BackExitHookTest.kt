@@ -154,12 +154,37 @@ class BackExitHookTest {
         Mockito.verifyNoInteractions(host)
     }
 
-    private fun withBackExitEnabled(test: () -> Unit) {
+    @Test fun autoRefreshBlockSkipsBackRefreshWithoutLeavingFeed() = withPrefs(
+        Settings.FEED_AUTO_REFRESH_BLOCK to true,
+    ) {
+        val host = Mockito.mock(Activity::class.java)
+        val hooks = InstalledHooks()
+        val feed = Feed(host)
+        hooks.createFeed(feed)
+
+        assertEquals(false, hooks.pressBack(feed) {
+            assertEquals(true, hooks.isAtTop(feed))
+            assertTrue(hooks.scrollRuns(feed))
+            assertFalse(hooks.refreshRuns(feed))
+            false
+        })
+        assertFalse(hooks.refreshRuns(feed))
+        assertFalse(hooks.controllerRefreshRuns())
+        assertTrue(hooks.refreshRuns(feed, Reason.PULL_TO_REFRESH))
+        Mockito.verifyNoInteractions(host)
+    }
+
+    private fun withBackExitEnabled(test: () -> Unit) =
+        withPrefs(Settings.FEED_BACK_EXITS to true, test = test)
+
+    private fun withPrefs(vararg entries: Pair<String, Boolean>, test: () -> Unit) {
         val field = Settings::class.java.getDeclaredField("prefs").apply { isAccessible = true }
         val previous = field.get(null)
         val prefs = Mockito.mock(SharedPreferences::class.java)
-        Mockito.`when`(prefs.contains(Settings.FEED_BACK_EXITS)).thenReturn(true)
-        Mockito.`when`(prefs.getBoolean(Settings.FEED_BACK_EXITS, false)).thenReturn(true)
+        for ((key, value) in entries) {
+            Mockito.`when`(prefs.contains(key)).thenReturn(true)
+            Mockito.`when`(prefs.getBoolean(key, false)).thenReturn(value)
+        }
         Mockito.mockStatic(Log::class.java).use {
             field.set(null, prefs)
             try {
