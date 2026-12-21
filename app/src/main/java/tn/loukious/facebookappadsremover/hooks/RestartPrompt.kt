@@ -37,7 +37,7 @@ internal object RestartPrompt {
 
     private fun askIfNeeded() {
         val activity = resumed ?: return
-        if (dialog != null || activity.isFinishing) return
+        if (dialog != null || activity.isFinishing || activity.isDestroyed) return
         val current = Settings.saved(defaults)
         if (!state.shouldAsk(current)) return
         runCatching {

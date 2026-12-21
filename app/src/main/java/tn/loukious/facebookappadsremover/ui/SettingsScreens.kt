@@ -315,8 +315,8 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Login backup", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Saved to Download/FacebookAppAdsRemover. Restore it on this or another " +
-                                    "device, then tap Apply changes.",
+                                "Saved to Download/FacebookAppAdsRemover. After restoring on this or " +
+                                    "another device, Facebook closes so you can reopen it with the restored login.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

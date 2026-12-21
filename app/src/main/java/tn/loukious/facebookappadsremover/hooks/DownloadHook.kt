@@ -824,7 +824,7 @@ object DownloadHook {
                 logFetchedLinks("clip:${text.takeLast(60)}", items, audioUrl)
                 main.post {
                     if (items.isEmpty()) {
-                        Toast.makeText(activity,
+                        Toast.makeText(appContext,
                             "No downloadable media was found.", Toast.LENGTH_SHORT)
                             .show() // quick_link.toast.no_media
                     } else {
@@ -1920,6 +1920,9 @@ object DownloadHook {
                 out.delete()
                 throw t
             }
+            android.media.MediaScannerConnection.scanFile(
+                appContext, arrayOf(out.absolutePath), arrayOf(mimeType), null,
+            )
             return
         }
         val values = android.content.ContentValues().apply {

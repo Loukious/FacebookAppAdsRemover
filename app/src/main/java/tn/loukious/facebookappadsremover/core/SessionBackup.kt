@@ -339,7 +339,7 @@ object SessionBackup {
     }
 
     private fun latestDownloadsFile(): Uri? =
-        legacyExportDir().listFiles { f -> f.name.startsWith(EXPORT_PREFIX) }
+        legacyExportDir().listFiles { f -> f.isFile && f.name.startsWith(EXPORT_PREFIX) }
             ?.maxByOrNull { it.lastModified() }?.let(Uri::fromFile)
 
     /** Contributes a file to MediaStore Downloads (pending → write → publish). */
