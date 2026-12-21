@@ -25,7 +25,7 @@ object ContextualDownloadHook {
     const val STORY_CACHE_VERSION = "native-v3"
     // This schema is independent of the module's versionCode: old negatives
     // must not silently suppress a revised discovery algorithm on an update.
-    private const val REEL_ABSENT_PREFIX = "absent-native-v6|"
+    private const val REEL_ABSENT_PREFIX = "absent-native-v7|"
     private const val REEL_META_PREFIX = "native-v6|"
     private const val REEL_NEGATIVE_RETRY_MS = 72L * 60 * 60 * 1000
 
@@ -503,16 +503,20 @@ object ContextualDownloadHook {
             method.paramTypeNames.count { it == "java.util.ArrayList" } == 2 &&
                 "java.util.List" in method.paramTypeNames
         fun factoryCall(called: MethodData): Boolean =
-            called.paramTypeNames.count { it == FUNCTION1 } == 4 &&
-                called.paramTypeNames.firstOrNull() == FB_USER_SESSION &&
-                ReelFactorySignature.accepts(called.paramTypeNames)
-        fun helperCalls(method: MethodData): List<MethodData> =
-            method.invokes.filter {
-                // 587 builds buttons in a same-class helper called by render.
-                // Follow exactly one such hop, rather than widening to an
-                // unrelated factory found elsewhere in the host's dexes.
-                !it.isConstructor && it.declaredClassName == method.declaredClassName
-            }.distinctBy(MethodData::descriptor).flatMap { it.invokes }
+            !called.isConstructor && ReelFactorySignature.accepts(called.paramTypeNames)
+        fun callsOf(helpers: List<MethodData>): List<MethodData> =
+            helpers.distinctBy(MethodData::descriptor).flatMap { it.invokes }
+        fun helperCalls(method: MethodData): List<MethodData> {
+            // 587 builds buttons in a same-class helper called by render; 591
+            // moved that helper to a class of its own. Follow exactly one such
+            // hop, rather than widening to an unrelated factory found
+            // elsewhere in the host's dexes.
+            val (sameClass, otherClass) = method.invokes.filter { !it.isConstructor }
+                .partition { it.declaredClassName == method.declaredClassName }
+            val local = callsOf(sameClass)
+            if (local.any(::factoryCall)) return local
+            return callsOf(otherClass.filter { FB_USER_SESSION in it.paramTypeNames })
+        }
 
         val renderCandidates = anchorHits.filter { method ->
             method.paramCount == 1 && !Modifier.isStatic(method.modifiers) &&
@@ -533,18 +537,12 @@ object ContextualDownloadHook {
 
         val nativeButtonCalls = sidebar.invokes +
             if (selectedCalls.includeHelpers) helperCalls(sidebar) else emptyList()
-        val factories = nativeButtonCalls.filter { called ->
-            called.paramTypeNames.count { it == FUNCTION1 } == 4 &&
-                called.paramTypeNames.firstOrNull() == FB_USER_SESSION
-        }.distinctBy(MethodData::descriptor)
+        // The layout maps verified slots around the arguments newer versions
+        // insert, clears the optional secondary text, and preserves trailing
+        // feature flags from the current template.
+        val factories = nativeButtonCalls.filter(::factoryCall).distinctBy(MethodData::descriptor)
         check(factories.size == 1) { "Expected 1 reel button factory, found ${factories.size}" }
         val factory = factories.single()
-        // 587 inserts an additional primary wrapper before the labels. The
-        // layout maps verified slots, clears its optional secondary text,
-        // and preserves trailing feature flags from the current template.
-        check(ReelFactorySignature.accepts(factory.paramTypeNames)) {
-            "Reel button factory has incompatible signature: ${factory.descriptor}"
-        }
 
         val parameters = factory.paramTypeNames
         val layout = ReelFactorySignature.layout(parameters)!!
