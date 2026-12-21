@@ -65,6 +65,10 @@ class MainActivity : ComponentActivity(), SettingsModel {
         private set
     override var videoSpeed by mutableStateOf("off")
         private set
+    override var facebookVersion by mutableStateOf(
+        InstalledFacebookVersion(null, null, null, FacebookVersionStatus.NOT_INSTALLED),
+    )
+        private set
     override val contributors: List<Pair<Contributor, ImageBitmap?>> by lazy {
         loadContributors(this).map { c ->
             c to runCatching {
@@ -90,6 +94,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         launcherVisible = LauncherIcon.isVisible(this)
+        facebookVersion = FacebookVersions.detect(this)
         // A fresh launch can recover a picker whose task was discarded; a
         // recreated activity lets ActivityResultRegistry deliver its result.
         ui.store.report?.takeIf { savedInstanceState == null && it.phase == ReportPhase.PICKER }?.let {
@@ -274,6 +279,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
 
     override fun onResume() {
         super.onResume()
+        facebookVersion = FacebookVersions.detect(this)
         ui.refresh()
         handlePendingReport()
     }

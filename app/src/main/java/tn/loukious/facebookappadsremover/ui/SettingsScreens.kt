@@ -32,7 +32,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +82,7 @@ interface SettingsModel {
     val keywords: String
     val launcherVisible: Boolean
     val videoSpeed: String
+    val facebookVersion: InstalledFacebookVersion
     val contributors: List<Pair<Contributor, ImageBitmap?>>
     fun isOn(spec: ToggleSpec): Boolean
     fun setOn(spec: ToggleSpec, on: Boolean)
@@ -224,8 +227,12 @@ private fun summaryFor(model: SettingsModel, section: ToggleSection): String {
 
 @Composable
 private fun HomeScreen(model: SettingsModel, list: LazyListState, open: (Screen) -> Unit) {
+    var showVersions by remember { mutableStateOf(false) }
     SettingsScaffold("Ads Remover", onBack = null, listState = list) {
         item("status") { StatusCard(model.moduleState, model.frameworkDetail) }
+        item("fb_version") {
+            FacebookVersionCard(model.facebookVersion) { showVersions = true }
+        }
         val sections = TOGGLE_SECTIONS
         item("filters") {
             SectionHeader("Filters")
@@ -263,6 +270,104 @@ private fun HomeScreen(model: SettingsModel, list: LazyListState, open: (Screen)
             RowGroup(rows)
         }
     }
+    if (showVersions) {
+        SupportedVersionsDialog(model.facebookVersion) { showVersions = false }
+    }
+}
+
+@Composable
+private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Supported Facebook versions") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val installedLine = when {
+                    installed.status == FacebookVersionStatus.NOT_INSTALLED -> "Not installed"
+                    installed.versionName != null && installed.versionCode != null ->
+                        "${installed.versionName} (${installed.versionCode})"
+                    installed.versionName != null -> installed.versionName
+                    else -> "Unknown"
+                }
+                Text(
+                    "Installed: $installedLine",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    when (installed.status) {
+                        FacebookVersionStatus.TESTED ->
+                            "Your installed Facebook version has been tested with this module."
+                        FacebookVersionStatus.SUPPORTED ->
+                            "Your version is inside the supported ${FacebookVersions.SUPPORTED_RANGE_LABEL} range. " +
+                                "Structural discovery normally handles intermediate builds automatically."
+                        FacebookVersionStatus.NEWER ->
+                            "Your version is newer than the latest tested build (${FacebookVersions.TESTED.first().version}). " +
+                                "Automatic discovery may still work, though an individual hook can break after a Facebook update."
+                        FacebookVersionStatus.UNSUPPORTED ->
+                            "Versions below ${FacebookVersions.MIN_SUPPORTED_MAJOR} (571 and older) are no longer supported."
+                        FacebookVersionStatus.NOT_INSTALLED ->
+                            "Install the official Facebook app (com.facebook.katana) to use this module."
+                        FacebookVersionStatus.UNKNOWN ->
+                            "Could not determine the installed Facebook version number."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Tested versions",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (entry in FacebookVersions.TESTED) {
+                        val isCurrent = entry.matches(installed.versionName)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                entry.version,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            val tag = when {
+                                isCurrent -> "Installed"
+                                entry.note != null -> entry.note
+                                else -> null
+                            }
+                            if (tag != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        tag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Supported range: ${FacebookVersions.MIN_SUPPORTED_MAJOR}.x–${FacebookVersions.MAX_TESTED_MAJOR}.x. " +
+                        "Versions 571 and below are not supported.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close") } },
+    )
 }
 
 @Composable

@@ -414,6 +414,101 @@ fun StatusCard(state: ModuleState, detail: String?) {
     }
 }
 
+// -------------------------------------------------------- facebook version --
+
+@Composable
+fun FacebookVersionCard(version: InstalledFacebookVersion, onClick: () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val scheme = MaterialTheme.colorScheme
+    val (pillBg, pillFg, pillText, summary) = when (version.status) {
+        FacebookVersionStatus.TESTED -> {
+            val ok = okColors(dark)
+            VersionDisplay(ok.container, ok.onContainer, "Tested", "Supported: ${FacebookVersions.SUPPORTED_RANGE_LABEL} · Tap for list")
+        }
+        FacebookVersionStatus.SUPPORTED -> {
+            val ok = okColors(dark)
+            VersionDisplay(ok.container, ok.onContainer, "Supported", "In supported range (${FacebookVersions.SUPPORTED_RANGE_LABEL}) · Tap for list")
+        }
+        FacebookVersionStatus.NEWER -> {
+            val warn = waitColors(dark)
+            VersionDisplay(warn.container, warn.onContainer, "Untested", "Newer than tested (${FacebookVersions.SUPPORTED_RANGE_LABEL}) · May still work")
+        }
+        FacebookVersionStatus.UNSUPPORTED -> VersionDisplay(
+            scheme.errorContainer, scheme.onErrorContainer, "Unsupported",
+            "Supported: ${FacebookVersions.SUPPORTED_RANGE_LABEL} · Tap for list",
+        )
+        FacebookVersionStatus.NOT_INSTALLED -> VersionDisplay(
+            scheme.errorContainer, scheme.onErrorContainer, "Missing",
+            "Install Facebook (${FacebookVersions.SUPPORTED_RANGE_LABEL}) · Tap for list",
+        )
+        FacebookVersionStatus.UNKNOWN -> {
+            val warn = waitColors(dark)
+            VersionDisplay(warn.container, warn.onContainer, "Unknown", "Supported: ${FacebookVersions.SUPPORTED_RANGE_LABEL} · Tap for list")
+        }
+    }
+    val title = when (version.status) {
+        FacebookVersionStatus.NOT_INSTALLED -> "Facebook not installed"
+        else -> version.versionName?.let { "Facebook $it" } ?: "Facebook version unknown"
+    }
+    RowGroup(
+        listOf { shape ->
+            RowSurface(shape, Modifier.clickable(onClick = onClick)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = Tokens.RowPadding, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_tag),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(Tokens.RowPadding))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Surface(shape = CircleShape, color = pillBg) {
+                                Text(
+                                    pillText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pillFg,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = Tokens.RowPadding),
+                    )
+                }
+            }
+        },
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+private data class VersionDisplay(
+    val pillBackground: Color,
+    val pillForeground: Color,
+    val pillText: String,
+    val summary: String,
+)
+
 // ----------------------------------------------------------- contributors ---
 
 private val AddedGreen = Color(0xFF3FB950)
