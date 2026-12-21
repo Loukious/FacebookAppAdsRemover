@@ -435,7 +435,7 @@ object Repost {
                     busy = false
                     status.text = "Page load error: $msg"
                     // Mod: a separate error popup (pO4Tj.T7Puc helper).
-                    if (pages.isEmpty()) {
+                    if (pages.isEmpty() && !activity.isFinishing && !activity.isDestroyed) {
                         AlertDialog.Builder(activity)
                             .setTitle("Repost Facebook Video")
                             .setMessage("Page load error: $msg")
@@ -449,6 +449,8 @@ object Repost {
          *  restore the saved selection by id. */
         private fun renderRows() {
             rows.removeAllViews()
+            // A page missing from the new list must not stay selected unseen.
+            selected = null
             val savedId = getPref(KEY_SELECTED_PAGE)
             val group = RadioGroup(activity)
             for ((index, page) in pages.withIndex()) {
