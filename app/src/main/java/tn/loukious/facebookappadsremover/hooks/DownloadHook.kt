@@ -1223,7 +1223,7 @@ object DownloadHook {
         if (lastCaptureAt != 0L && now - lastCaptureAt < 1000L) return
 
         val known = paramsClassName
-        val params = args.firstNotNullOfOrNull { arg ->
+        val (argClass, params) = args.firstNotNullOfOrNull { arg ->
             if (arg == null) return@firstNotNullOfOrNull null
             val name = arg.javaClass.name
             if (known != null) {
@@ -1235,7 +1235,7 @@ object DownloadHook {
                 return@firstNotNullOfOrNull null
             }
             val s = runCatching { arg.toString() }.getOrNull() ?: return@firstNotNullOfOrNull null
-            if (VIDEO_ID_MARKER in s && !s.contains("${VIDEO_ID_MARKER}$NULL_MARKER")) s else null
+            if (VIDEO_ID_MARKER in s && !s.contains("${VIDEO_ID_MARKER}$NULL_MARKER")) name to s else null
         } ?: return
 
         // Expensive pass done (full dump toString + scan) — throttle from
@@ -1243,8 +1243,7 @@ object DownloadHook {
         lastCaptureAt = now
 
         val videoId = extractVideoId(params) ?: return
-        // Same video again: re-capture at most every 5s (quality may change).
-        if (videoId == lastVideoId && now - lastCaptureAt < 5000L) return
+        if (videoId == lastVideoId) return
         val mediaMatch = GRAPHQL_MEDIA_REGEX.find(params) ?: return
         val mediaDump = mediaMatch.groupValues[1]
 
@@ -1253,9 +1252,7 @@ object DownloadHook {
         if (qualities.isEmpty() && playlist == null) return
 
         lastVideoId = videoId
-        if (paramsClassName == null) {
-            paramsClassName = params.javaClass.name
-        }
+        paramsClassName = argClass
 
         // The MPD's first audio representation is the mod's defaultAudioUrl.
         val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl(mediaDump)
@@ -1698,6 +1695,8 @@ object DownloadHook {
      */
     private fun showQuickDownloadDialog(activity: Activity, logId: String,
                                         items: List<Quality>, audioUrl: String?) {
+        // The page fetch can outlive the screen it was started from.
+        if (activity.isFinishing || activity.isDestroyed) return
         if (items.isEmpty()) {
             Toast.makeText(activity, "No downloadable media was found.", Toast.LENGTH_SHORT)
                 .show() // quick_link.toast.no_media
@@ -1890,50 +1889,59 @@ object DownloadHook {
     private fun downloadDirect(url: String, ext: String) {
         dlIo.execute {
             runCatching {
-                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-                val name = "FB_${stamp}.$ext"
-                val out: File
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name)
-                        put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/$ext")
-                        put(android.provider.MediaStore.Video.Media.RELATIVE_PATH,
-                            Environment.DIRECTORY_MOVIES + "/FB_Download")
-                        // Hidden from the gallery until the bytes are complete.
-                        put(android.provider.MediaStore.Video.Media.IS_PENDING, 1)
-                    }
-                    val resolver = appContext.contentResolver
-                    val uri = resolver.insert(
-                        android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                        ?: error("MediaStore insert failed")
-                    try {
-                        resolver.openOutputStream(uri)?.use { os ->
-                            stream(url, os)
-                        } ?: error("openOutputStream failed")
-                        resolver.update(uri, android.content.ContentValues().apply {
-                            put(android.provider.MediaStore.Video.Media.IS_PENDING, 0)
-                        }, null, null)
-                    } catch (t: Throwable) {
-                        // Don't leave a 0-byte/truncated video behind.
-                        runCatching { resolver.delete(uri, null, null) }
-                        throw t
-                    }
-                    out = File(name)
-                } else {
-                    @Suppress("DEPRECATION")
-                    val dir = File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                        "FB_Download",
-                    )
-                    dir.mkdirs()
-                    out = File(dir, name)
-                    out.outputStream().use { stream(url, it) }
-                }
-                L.i(TAG, "downloaded ${out.name}")
+                val name = "FB_${timestamp()}.$ext"
+                saveToMovies(name, "video/$ext") { stream(url, it) }
+                L.i(TAG, "downloaded $name")
                 main.post {
-                    Toast.makeText(appContext, "Saved ${out.name}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(appContext, "Saved $name", Toast.LENGTH_LONG).show()
                 }
-            }.onFailure { L.e(TAG, "direct download failed", it) }
+            }.onFailure {
+                L.e(TAG, "direct download failed", it)
+                main.post { Toast.makeText(appContext, "Download failed", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun timestamp(): String = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+
+    /** Writes Movies/FB_Download/[name]; a failed [write] leaves nothing behind. */
+    private fun saveToMovies(name: String, mimeType: String, write: (java.io.OutputStream) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                "FB_Download",
+            )
+            dir.mkdirs()
+            val out = File(dir, name)
+            try {
+                out.outputStream().use(write)
+            } catch (t: Throwable) {
+                out.delete()
+                throw t
+            }
+            return
+        }
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Video.Media.MIME_TYPE, mimeType)
+            put(android.provider.MediaStore.Video.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_MOVIES + "/FB_Download")
+            // Hidden from the gallery until the bytes are complete.
+            put(android.provider.MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val resolver = appContext.contentResolver
+        val uri = resolver.insert(
+            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: error("MediaStore insert failed")
+        try {
+            resolver.openOutputStream(uri)?.use(write) ?: error("openOutputStream failed")
+            resolver.update(uri, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Video.Media.IS_PENDING, 0)
+            }, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
         }
     }
 
@@ -2043,21 +2051,10 @@ object DownloadHook {
                 mux(videoFile, audioFile, outFile)
 
                 // Same destination as downloadDirect: Movies/FB_Download.
-                val name = "FB_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
-                    .format(Date()) + "_mixed.mp4"
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, name)
-                    put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(android.provider.MediaStore.Video.Media.RELATIVE_PATH,
-                        Environment.DIRECTORY_MOVIES + "/FB_Download")
-                }
-                val resolver = appContext.contentResolver
-                val uri = resolver.insert(
-                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: error("MediaStore insert failed")
-                resolver.openOutputStream(uri)?.use { os ->
+                val name = "FB_${timestamp()}_mixed.mp4"
+                saveToMovies(name, "video/mp4") { os ->
                     outFile.inputStream().use { it.copyTo(os) }
-                } ?: error("openOutputStream failed")
+                }
                 L.i(TAG, "locally muxed $name (${outFile.length()} bytes)")
                 main.post {
                     runCatching { dialog.dismiss() }
@@ -2149,7 +2146,7 @@ object DownloadHook {
             }
         }
 
-        private fun selectTrack(extractor: MediaExtractor, mimePrefix: String): Int {
+        private fun selectTrack(extractor: MediaExtractor, mimePrefix: String): Int? {
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith(mimePrefix) == true) {
@@ -2157,7 +2154,7 @@ object DownloadHook {
                     return i
                 }
             }
-            return -1
+            return null
         }
 
         /** Sample copy: extractor → muxer, one sample at a time. */
