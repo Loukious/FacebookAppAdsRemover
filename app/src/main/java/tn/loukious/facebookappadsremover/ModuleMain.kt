@@ -23,6 +23,7 @@ import tn.loukious.facebookappadsremover.hooks.ExternalBrowserHook
 import tn.loukious.facebookappadsremover.hooks.ContextualDownloadHook
 import tn.loukious.facebookappadsremover.hooks.DownloadHook
 import tn.loukious.facebookappadsremover.hooks.DarkModeHook
+import tn.loukious.facebookappadsremover.hooks.FeedFilterDiagnostics
 import tn.loukious.facebookappadsremover.hooks.FeedGuardHook
 import tn.loukious.facebookappadsremover.hooks.GameAdsHook
 import tn.loukious.facebookappadsremover.hooks.HdrHook
@@ -323,8 +324,10 @@ class ModuleMain : XposedModule() {
             // or cache write lands.
             L.i(TAG, "No discovery cache — running full DexKit scan")
             thread(name = "FBAR-Discovery", isDaemon = true) {
+                FeedFilterDiagnostics.discovering = true
                 runCatching { runDiscovery(classLoader, context) }
                     .onFailure { L.e(TAG, "Discovery thread failed", it) }
+                FeedFilterDiagnostics.discovering = false
             }
         }
     }
