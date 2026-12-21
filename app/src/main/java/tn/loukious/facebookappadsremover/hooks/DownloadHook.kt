@@ -32,6 +32,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import tn.loukious.facebookappadsremover.BuildConfig
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
 import io.github.libxposed.api.XposedInterface
@@ -1342,6 +1343,8 @@ object DownloadHook {
      *   VIDEO <videoId> <label> <tag> <url>
      */
     private fun logVideoLinks(data: VideoData) {
+        // Signed media URLs: whoever reads the log could fetch what was watched.
+        if (!BuildConfig.DEBUG) return
         val lines = StringBuilder("VIDEO ${data.videoId} captured: ${data.qualities.size} link(s)" +
                 (data.playlist?.let { ", playlist ${it.videos.size}v/${it.audios.size}a" } ?: ""))
         for (q in data.qualities) {

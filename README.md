@@ -254,7 +254,7 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 
 - Runtime logs go through `core/L.kt`, which writes to logcat and to the framework's module log.
 - Read them with `adb logcat -s FacebookAppAdsRemover FBAR.Discovery`; every hook has its own `FBAR.*` tag.
-- Logging is currently **not** gated behind `BuildConfig.DEBUG` — release builds are as loud as debug ones. Gating it is an open item.
+- Captured media URLs are logged only in debug builds, and Clean URL never logs the links it rewrites. Everything else is **not** gated behind `BuildConfig.DEBUG`: release builds are as loud as debug ones. Gating it is an open item.
 
 ## About `feedCsr=0`
 
@@ -293,5 +293,5 @@ Build the debug APK with:
 ## Current Direction
 
 - Prefer stable strings, type signatures, and runtime structure over obfuscated identifiers.
-- Gate the runtime logging behind `BuildConfig.DEBUG` (open item — nothing gates it today).
+- Gate the remaining runtime logging behind `BuildConfig.DEBUG` (open item — only media URLs are gated today).
 - Treat feed, story, and game ads as separate pipelines with separate fallbacks.

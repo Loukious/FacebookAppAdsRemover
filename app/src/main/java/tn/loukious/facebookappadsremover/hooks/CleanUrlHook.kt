@@ -113,6 +113,7 @@ object CleanUrlHook {
         val unwrapped = URLDecoder.decode(match.groupValues[1], "utf-8")
         if (unwrapped.isEmpty()) return
         intent.data = Uri.parse(unwrapped)
-        L.i(TAG, "l.php unwrapped:\n  from: $url\n  to:   $unwrapped")
+        // Not the URLs themselves: the log must not record browsing.
+        L.i(TAG, "l.php link unwrapped")
     }
 }
