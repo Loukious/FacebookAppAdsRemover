@@ -56,8 +56,6 @@ object AccountHook {
     // Pref keys — the mod's app.telegram.bemai3012_* keys in parentheses.
     const val KEY_USER_ID = AccountCaptureState.KEY_USER_ID           // FBUSERID
     const val KEY_USERNAME = AccountCaptureState.KEY_USERNAME         // FBUSERNAME
-    const val KEY_AUTH_TOKEN = AccountCaptureState.KEY_AUTH_TOKEN     // FBTOKEN
-    const val KEY_COOKIE_JSON = AccountCaptureState.KEY_COOKIE_JSON   // FBFULLCOOKIE
     const val KEY_COOKIE_HTTP = AccountCaptureState.KEY_COOKIE_HTTP   // FBHTTPCOOKIE
 
     /** Stable secondary-dex class name (no discovery cache needed). */

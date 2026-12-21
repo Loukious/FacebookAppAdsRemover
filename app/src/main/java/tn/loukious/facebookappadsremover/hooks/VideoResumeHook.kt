@@ -154,18 +154,6 @@ object VideoResumeHook {
 
     // ------------------------------------------------------------- install
 
-    /**
-     * DexKit path: find FbGrootPlayer via the "FbGrootPlayer.pause" quicklog
-     * literal, resolve the position getter, and hook the tracking methods.
-     *
-     * @return the class name when found, for the discovery cache.
-     */
-    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): String? {
-        val className = findPlayerClass(bridge) ?: return null
-        val positionName = findPositionGetter(bridge, className)
-        return if (hookPlayerClass(module, classLoader, className, positionName)) className else null
-    }
-
     /** DexKit lookup only, so ModuleMain can order hook installation. */
     fun findPlayerClass(bridge: DexKitBridge): String? {
         val hits = runCatching {
@@ -186,11 +174,6 @@ object VideoResumeHook {
         L.i(TAG, "FOUND player controller: $className (${hits.size} hit(s))")
         return className
     }
-
-    /** Cache-hit path: hook the previously discovered class directly. */
-    fun installCached(module: XposedInterface, classLoader: ClassLoader, className: String,
-                      positionName: String?): Boolean =
-        hookPlayerClass(module, classLoader, className, positionName)
 
     /**
      * DexKit: the player methods that log the pause quicklog literal — the
@@ -626,7 +609,7 @@ object VideoResumeHook {
                 // Rn0LbcxLisWuSI9YThk: the seek executor.
                 restoreInFlightCount.incrementAndGet()
                 try {
-                    val seek = seekMethodFor(player) ?: return
+                    val seek = seekMethod ?: return
                     if (!restoreVisits.markRestore(videoId, SystemClock.elapsedRealtime())) {
                         L.i(TAG, "restore skipped $videoId: visit already consumed")
                         return
@@ -646,9 +629,6 @@ object VideoResumeHook {
     }
 
     @Volatile private var seekMethod: Method? = null
-
-    /** The resolved Dz2(C2EZ, int) — set by hookPlayerClass. */
-    fun seekMethodFor(@Suppress("UNUSED_PARAMETER") player: Any): Method? = seekMethod
 
     // ---------------------------------------------------------------- utils
 

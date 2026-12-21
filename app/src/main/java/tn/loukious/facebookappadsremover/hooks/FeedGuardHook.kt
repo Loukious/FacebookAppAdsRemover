@@ -219,7 +219,6 @@ object FeedGuardHook {
         module: XposedInterface,
         bridge: DexKitBridge,
         classLoader: ClassLoader,
-        context: Context,
     ): List<String> {
         appClassLoader = classLoader
         val found = LinkedHashSet<String>()
@@ -364,7 +363,6 @@ object FeedGuardHook {
     fun installCached(
         module: XposedInterface,
         classLoader: ClassLoader,
-        context: Context,
         cached: Set<String>,
     ): Boolean {
         if (cached.isEmpty()) return false
@@ -456,7 +454,7 @@ object FeedGuardHook {
             state == "absent" -> L.i(TAG, "anchor not found on this build — skipping")
             else -> {
                 val fullyRestored = runCatching {
-                installCached(module, classLoader, context, state.split(',').toSet())
+                installCached(module, classLoader, state.split(',').toSet())
                 }.onFailure { L.e(TAG, "cached installation failed", it) }
                     .getOrDefault(false)
                 if (!fullyRestored) {
@@ -481,7 +479,7 @@ object FeedGuardHook {
         classLoader: ClassLoader,
         context: Context,
     ): String {
-        val found = runCatching { install(module, bridge, classLoader, context) }
+        val found = runCatching { install(module, bridge, classLoader) }
             .onFailure { L.e(TAG, "installation failed", it) }
             .getOrNull() ?: return RETRY
         // An empty scan on an unsupported FB version is genuinely absent.

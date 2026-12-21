@@ -446,8 +446,12 @@ class ModuleMain : XposedModule() {
             fromClass(AdsOptOutHook.CACHE_KEY, "Ads opt-out") {
                 AdsOptOutHook.installCached(this, classLoader, it)
             }
-            MarketplaceAdsHook.installFromCache(this, classLoader, context)
-            GameAdsHook.installFromCache(this, classLoader, context)
+            fromClass(MarketplaceAdsHook.CACHE_KEY, "Marketplace ads") {
+                MarketplaceAdsHook.installCached(this, classLoader, it.split(',').toSet())
+            }
+            fromClass(GameAdsHook.CACHE_KEY, "Game ads") {
+                GameAdsHook.installCached(this, classLoader, context, it.split(',').toSet())
+            }
             FeedGuardHook.installFromCache(this, classLoader, context)
             fromMethods(StoryFeedViewerHook.CACHE_KEY, "Story viewer") {
                 StoryFeedViewerHook.installCached(this, it)
@@ -502,9 +506,9 @@ class ModuleMain : XposedModule() {
                 if (found(BackgroundPlaybackHook.CACHE_KEY) != null) {
                     val pauses = found(BackgroundPlaybackHook.PAUSE_CACHE_KEY)
                         ?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-                    BackgroundPlaybackHook.installCached(this, classLoader, player, context, pauses)
+                    BackgroundPlaybackHook.install(this, classLoader, player, context, pauses)
                 }
-                VideoResumeHook.installCached(
+                VideoResumeHook.hookPlayerClass(
                     this, classLoader, player, found(VideoResumeHook.POSITION_CACHE_KEY))
             }
             L.i(TAG, "Hooks installed from cache")
@@ -719,12 +723,15 @@ class ModuleMain : XposedModule() {
                     pauseNames.joinToString(",").ifEmpty { ABSENT })
                 // Ported ad guards from the pre-rewrite module: marketplace
                 // ads, game ads/rewards, and the CSR-experiment feed filter.
-                // Each owns discovery + install and returns its own entry
-                // (role-prefixed class CSV, or [ABSENT]).
+                // Each entry is a class CSV, or [ABSENT].
                 put(MarketplaceAdsHook.CACHE_KEY,
-                    MarketplaceAdsHook.installAndCache(this@ModuleMain, bridge, classLoader, context))
+                    attempt("Marketplace ads") {
+                        MarketplaceAdsHook.install(this@ModuleMain, bridge, classLoader)
+                    }.orEmpty().joinToString(",").ifEmpty { ABSENT })
                 put(GameAdsHook.CACHE_KEY,
-                    GameAdsHook.installAndCache(this@ModuleMain, bridge, classLoader, context))
+                    attempt("Game ads") {
+                        GameAdsHook.install(this@ModuleMain, bridge, classLoader, context)
+                    }.orEmpty().joinToString(",").ifEmpty { ABSENT })
                 put(FeedGuardHook.CACHE_KEY,
                     FeedGuardHook.installAndCache(this@ModuleMain, bridge, classLoader, context))
             }

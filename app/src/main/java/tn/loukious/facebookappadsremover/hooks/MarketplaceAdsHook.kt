@@ -1,8 +1,6 @@
 package tn.loukious.facebookappadsremover.hooks
 
-import android.content.Context
 import tn.loukious.facebookappadsremover.core.L
-import tn.loukious.facebookappadsremover.core.MethodCache
 import tn.loukious.facebookappadsremover.core.Settings
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
@@ -124,7 +122,6 @@ object MarketplaceAdsHook {
         module: XposedInterface,
         bridge: DexKitBridge,
         classLoader: ClassLoader,
-        context: Context,
     ): List<String> {
         val found = mutableListOf<String>()
         runCatching { installRenderBlock(module, bridge, classLoader, found) }
@@ -308,7 +305,6 @@ object MarketplaceAdsHook {
     fun installCached(
         module: XposedInterface,
         classLoader: ClassLoader,
-        context: Context,
         cached: Set<String>,
     ): Boolean {
         if (cached.isEmpty()) return false
@@ -341,38 +337,6 @@ object MarketplaceAdsHook {
     // ------------------------------------------------------------------
     // ModuleMain wiring (shared MethodCache class-map channel)
     // ------------------------------------------------------------------
-
-    /**
-     * Cache-hit install through the shared class map: reads the stored
-     * role-prefixed CSV and delegates to [installCached]. No-op on a miss;
-     * the "absent" sentinel means the anchors found nothing on this build.
-     */
-    fun installFromCache(module: XposedInterface, classLoader: ClassLoader, context: Context) {
-        val state = runCatching { MethodCache.loadClass(context, CACHE_KEY) }.getOrNull()
-        when {
-            state == null -> return
-            state == "absent" -> L.i(TAG, "anchor not found on this build — skipping")
-            else -> runCatching {
-                installCached(module, classLoader, context, state.split(',').toSet())
-            }.onFailure { L.e(TAG, "cached installation failed", it) }
-        }
-    }
-
-    /**
-     * Full-scan install (called from ModuleMain.installAdFilters) that also
-     * reduces its result to the class-map entry for [CACHE_KEY] — "absent"
-     * when the anchors found nothing, so a NOT_FOUND build doesn't rescan.
-     */
-    fun installAndCache(
-        module: XposedInterface,
-        bridge: DexKitBridge,
-        classLoader: ClassLoader,
-        context: Context,
-    ): String =
-        runCatching { install(module, bridge, classLoader, context) }
-            .onFailure { L.e(TAG, "installation failed", it) }
-            .getOrDefault(emptyList())
-            .takeIf { it.isNotEmpty() }?.joinToString(",") ?: "absent"
 
     // ------------------------------------------------------------------
     // Hookers
