@@ -51,8 +51,8 @@ import java.util.concurrent.Executors
  *     (B0ZaivReUE4KG70LvZab, 16380–22320) scans param.args for one whose
  *     toString() contains "VideoId: " and != "VideoId: null" — a
  *     RichVideoPlayerParams whose toString embeds the GraphQLMedia dump.
- *     It writes the raw dump to <dataDir>/APKMODDONE/DownloadVideo/AllData.txt
- *     and extracts the quality-URL ladder.
+ *     The quality-URL ladder is extracted from that dump. (The mod also wrote
+ *     the dumps and fetched pages to disk; nothing read them, so this does not.)
  *
  *  2. CONTEXTUAL UI — [ContextualDownloadHook] follows Morphe's native
  *     Facebook surfaces: a real Download button is appended to the active
@@ -125,9 +125,6 @@ object DownloadHook {
     /** Stable GraphQL media class — the setup controller's media field type. */
     private const val MEDIA_CLASS = "com.facebook.graphql.model.GraphQLMedia"
 
-    /** Mod: APKMODDONE/DownloadVideo under the app's dataDir. */
-    private const val DIR_NAME = "APKMODDONE/DownloadVideo"
-
     /** Mod DAT_00fcea18/00fcea58 — RichVideoPlayerParams arg trigger. */
     private const val VIDEO_ID_MARKER = "VideoId: "
     private const val NULL_MARKER = "null"
@@ -163,13 +160,6 @@ object DownloadHook {
 
     /** Mod DAT_010ca418 — the desktop watch URL the qualities fetcher GETs. */
     private const val WATCH_PREFIX = "https://www.facebook.com/watch/?v="
-
-    /** Download history lives in the FB process's own prefs (written by the
-     *  module itself, so remote preferences — read-only — can't hold it). */
-    private const val PREFS_NAME = "fbar_download"
-    private const val KEY_HISTORY = "history"
-    private const val HISTORY_MAX = 200
-    private const val ALL_DATA_MAX_BYTES = 2L * 1024 * 1024
 
     private lateinit var appContext: Context
     private val main = Handler(Looper.getMainLooper())
@@ -387,11 +377,22 @@ object DownloadHook {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        io.execute { deleteOldDumps() }
         if (context is Application) {
             runCatching {
                 context.registerActivityLifecycleCallbacks(ActivityTracker())
             }.onFailure { L.w(TAG, "activity tracker registration failed", it) }
         }
+    }
+
+    /** Earlier versions saved watched videos and logged-in pages here; nothing read them. */
+    private fun deleteOldDumps() {
+        runCatching {
+            for (name in listOf("DownloadVideo", "FacebookExtract")) {
+                File(appContext.dataDir, "APKMODDONE/$name").deleteRecursively()
+            }
+            appContext.deleteSharedPreferences("fbar_download")
+        }.onFailure { L.w(TAG, "old dump cleanup failed", it) }
     }
 
     /** Activity tracker — port of X/D92k.solarOrbitBridge(). */
@@ -810,7 +811,7 @@ object DownloadHook {
             if (!Settings.getBoolean(Settings.DOWNLOAD_CLIPBOARD, false)) return
             if (clip !is android.content.ClipData) return
             val text = clip.getItemAt(0)?.text?.toString() ?: return
-            if (!text.startsWith("http://") && !text.startsWith("https://")) return
+            if (!FacebookLinks.isPage(text)) return
             val activity = currentActivity ?: return
             Toast.makeText(activity, "Getting available qualities…", Toast.LENGTH_SHORT)
                 .show() // quick_link.toast.loading
@@ -1140,11 +1141,8 @@ object DownloadHook {
 
         // The MPD's first audio representation is the mod's defaultAudioUrl —
         // the mix source for every DASH video-only quality.
-        val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl("", mediaDump)
-        // Mod store writes (AllData.txt header mirrors the mod's
-        // RichVideoPlayerParams text: "VideoId: <id>, GraphQLMedia=<dump>").
-        val data = storeCapture(
-            videoId, "$VIDEO_ID_MARKER$videoId, GraphQLMedia=$mediaDump", mediaDump, qualities, audioUrl, playlist)
+        val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl(mediaDump)
+        val data = storeCapture(videoId, mediaDump, qualities, audioUrl, playlist)
         L.i(TAG, "captured video $videoId via media-setup " +
                 "(${qualities.size} qualities, audio=${audioUrl != null}, " +
                 "thumb=${data.thumbnailUrl != null}, " +
@@ -1260,17 +1258,16 @@ object DownloadHook {
         }
 
         // The MPD's first audio representation is the mod's defaultAudioUrl.
-        val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl(params, mediaDump)
-        val data = storeCapture(videoId, params, mediaDump, qualities, audioUrl, playlist)
+        val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl(mediaDump)
+        val data = storeCapture(videoId, mediaDump, qualities, audioUrl, playlist)
         L.i(TAG, "captured video $videoId (${qualities.size} qualities, " +
                 "audio=${audioUrl != null}, thumb=${data.thumbnailUrl != null})")
         logVideoLinks(data)
     }
 
-    /** Registers a captured video and writes the mod's stores on a worker. */
+    /** Registers a captured video. */
     private fun storeCapture(
         videoId: String,
-        params: String,
         mediaDump: String,
         qualities: List<Quality>,
         audioUrl: String?,
@@ -1286,7 +1283,6 @@ object DownloadHook {
             playlist = playlist,
         )
         registerCapture(data)
-        io.execute { persist(videoId, params, mediaDump, data) }
         return data
     }
 
@@ -1396,7 +1392,7 @@ object DownloadHook {
      * derivation is not yet reversed; FB's
      * GraphQLMedia dump exposes it under audio-named URL fields.
      */
-    private fun extractAudioUrl(params: String, mediaDump: String): String? {
+    private fun extractAudioUrl(mediaDump: String): String? {
         val json = runCatching { JSONObject(mediaDump) }.getOrNull()
         for (key in listOf("audio_dashed_url", "audioUrl", "audio_url", "dashAudioUrl")) {
             val value = dumpValue(mediaDump, json, key) ?: continue
@@ -1439,9 +1435,6 @@ object DownloadHook {
     //   ArrayList<extra qualities>) → picker items "HD video" / "SD video" /
     //   "Audio" (M4A) / "Thumbnail" (JPG) / per-quality "%s video"
     //   (mp4_no_audio); empty → toast quick_link.toast.no_media.
-
-    /** Mod: APKMODDONE/FacebookExtract under the app's dataDir. */
-    private const val EXTRACT_DIR = "APKMODDONE/FacebookExtract"
 
     /** Mod DAT_00fd3458 — desktop Chrome page-navigation UA. */
     private const val DESKTOP_UA =
@@ -1521,23 +1514,22 @@ object DownloadHook {
      * FacebookExtract files, extract the MPD. Runs on the io executor.
      */
     fun fetchQualities(pageUrl: String): FetchedQualities? {
-        if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) return null
+        if (!FacebookLinks.isPage(pageUrl)) return null
         val client = baseHttp.newBuilder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .addNetworkInterceptor(FacebookLinks.sessionCookie(sessionCookie()))
             .build()
         val builder = okhttp3.Request.Builder().url(pageUrl)
             .header("User-Agent", DESKTOP_UA)
             .header("Accept", DESKTOP_ACCEPT)
             .header("sec-fetch-mode", "navigate")
-        sessionCookie()?.let { builder.header("Cookie", it) }
         client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                L.w(TAG, "FacebookExtract HTTP ${resp.code} for $pageUrl")
+                L.w(TAG, "FacebookExtract HTTP ${resp.code}")
                 return null
             }
             val body = resp.body?.string() ?: return null
-            persistExtract(pageUrl, body)
 
             val cleaned = SCRIPT_STRIP.replace(unescapePage(body), "")
             // EVERY MPD on the page, not just the first: a 576 watch page
@@ -1577,88 +1569,6 @@ object DownloadHook {
         val m = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)
             ?: return null
         return cleanUrl(m.groupValues[1]).takeIf { it.startsWith("http") }
-    }
-
-    /** Mod's FacebookExtract files: Response.html + Log.json + Data.json. */
-    private fun persistExtract(pageUrl: String, body: String) {
-        runCatching {
-            val dir = File(appContext.dataDir, EXTRACT_DIR)
-            dir.mkdirs()
-            File(dir, "Response.html").writeText(body)
-            File(dir, "Log.json").writeText(
-                JSONObject().put("url", pageUrl)
-                    .put("at", System.currentTimeMillis()).toString())
-            File(dir, "Data.json").writeText(
-                JSONObject().put("url", pageUrl)
-                    .put("mpd", MPD_REGEX.find(SCRIPT_STRIP.replace(body, ""))?.value ?: "")
-                    .toString())
-        }.onFailure { L.w(TAG, "FacebookExtract persist failed", it) }
-    }
-
-    /**
-     * Mod store: AllData.txt, VideoPlaylist.json, VideoGraphQLMedia.json.
-     * VideoPlaylist.json is written in the mod's own shape (verified against
-     * its live file): {video:[…], audio:[…], defaultAudioUrl} with one entry
-     * per MPD Representation when the dump carried a playlist; the flat
-     * ladder shape is the fallback when it didn't.
-     */
-    private fun persist(videoId: String, params: String, mediaDump: String, data: VideoData) {
-        runCatching {
-            val dir = File(appContext.dataDir, DIR_NAME)
-            dir.mkdirs()
-            val allData = File(dir, "AllData.txt")
-            // Debug dump only: keep it bounded instead of growing forever.
-            if (allData.length() > ALL_DATA_MAX_BYTES) allData.delete()
-            allData.appendText(params + "\n\n")
-
-            val playlist = if (data.playlist != null) {
-                JSONObject().apply {
-                    put("video", org.json.JSONArray().apply {
-                        data.playlist.videos.forEach { r ->
-                            put(JSONObject()
-                                .put("id", r.id)
-                                .put("bandwidth", r.bandwidth)
-                                .put("codecs", r.codecs)
-                                .put("width", r.width)
-                                .put("height", r.height)
-                                .put("qualityLabel", r.qualityLabel)
-                                .put("BaseURL", r.baseUrl))
-                        }
-                    })
-                    put("audio", org.json.JSONArray().apply {
-                        data.playlist.audios.forEach { r ->
-                            put(JSONObject()
-                                .put("id", r.id)
-                                .put("bandwidth", r.bandwidth)
-                                .put("codecs", r.codecs)
-                                .put("audioSamplingRate", r.audioSamplingRate)
-                                .put("BaseURL", r.baseUrl))
-                        }
-                    })
-                    put("defaultAudioUrl", data.playlist.defaultAudioUrl ?: "")
-                }
-            } else {
-                JSONObject().apply {
-                    put("videoId", videoId)
-                    put("videoPostUrl", data.postUrl)
-                    put("download_link_sd", data.qualities.firstOrNull { it.label == "SD" }?.url ?: "")
-                    put("download_link_hd", data.qualities.firstOrNull { it.label.contains("HD") }?.url ?: "")
-                    put("audioUrl", data.audioUrl ?: "")
-                }
-            }
-            File(dir, "VideoPlaylist.json").writeText(playlist.toString())
-
-            val media = JSONObject().apply {
-                put("videoId", videoId)
-                put("mediaDump", mediaDump)
-                val arr = org.json.JSONArray()
-                data.qualities.forEach { q ->
-                    arr.put(JSONObject().put("label", q.label).put("url", q.url).put("tag", q.tag))
-                }
-                put("qualities", arr)
-            }
-            File(dir, "VideoGraphQLMedia.json").writeText(media.toString())
-        }.onFailure { L.w(TAG, "persist failed", it) }
     }
 
     // ------------------------------------------------- quick video download
@@ -1769,6 +1679,7 @@ object DownloadHook {
 
     /** The merged per-video FETCH log (same grep-able VIDEO <id> format). */
     private fun logFetchedLinks(videoId: String, items: List<Quality>, audioUrl: String?) {
+        if (!BuildConfig.DEBUG) return // see logVideoLinks
         val sb = StringBuilder("VIDEO $videoId picker: ${items.size} item(s)")
         for (q in items) {
             sb.append("\nVIDEO ").append(videoId).append(' ')
@@ -1973,7 +1884,6 @@ object DownloadHook {
         } else {
             downloadDirect(url, ext)
         }
-        recordHistory(url, ext)
     }
 
     /** MeiOkHttp.downLoadFile port: stream to Movies/FB_Download/FB_<ts>.<ext>. */
@@ -2038,20 +1948,6 @@ object DownloadHook {
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val body = resp.body ?: error("empty body")
             body.byteStream().use { input -> input.copyTo(os, 64 * 1024) }
-        }
-    }
-
-    private fun recordHistory(url: String, ext: String) {
-        runCatching {
-            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val arr = org.json.JSONArray(prefs.getString(KEY_HISTORY, "[]"))
-            arr.put(JSONObject().put("url", url).put("ext", ext)
-                .put("at", System.currentTimeMillis()))
-            // Keep only the newest entries; the whole array is rewritten each time.
-            val trimmed = if (arr.length() <= HISTORY_MAX) arr else org.json.JSONArray().apply {
-                for (i in arr.length() - HISTORY_MAX until arr.length()) put(arr.get(i))
-            }
-            prefs.edit().putString(KEY_HISTORY, trimmed.toString()).apply()
         }
     }
 

@@ -59,7 +59,7 @@ Everything below is available from the module's settings app. The defaults shown
 8. **Downloader & Repost**
    - **Download via browser** *(ON by default)* — hands media URLs to your browser instead of the built-in downloader.
    - **Show download buttons** *(ON)* — adds media-bound download/save actions for the Reel or Story currently open.
-   - **Quick download from copied link** — copying an HTTP(S) link opens the quality-fetch / quick-download flow.
+   - **Quick download from copied link** — copying a Facebook link opens the quality-fetch / quick-download flow. Other links are never fetched, and the Facebook session is only sent to facebook.com over HTTPS.
    - **Repost Reels** — adds a native **Repost** action to the active Reel so it can be reposted through the module's Facebook Page posting flow.
    - **Repost Stories** — adds **Repost** to the currently open Story's three-dot menu, bound to that Story's media.
 
