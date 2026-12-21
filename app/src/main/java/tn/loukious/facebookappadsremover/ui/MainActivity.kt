@@ -293,8 +293,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
 
     /**
      * Session export/import — broadcasts into the Facebook process
-     * (core.SessionBackup answers; it holds the session files and the
-     * captured cookies).
+     * (core.SessionBackup answers; only it can reach the session files).
      */
     override fun sessionExport() = sendSession(SessionBackup.ACTION_EXPORT)
 

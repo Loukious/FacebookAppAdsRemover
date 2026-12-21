@@ -273,8 +273,10 @@ class ModuleMain : XposedModule() {
         // Session export/import (ShareAccounts port): the module app's buttons
         // drive this receiver; it copies FB's authentication/logged_in session
         // files through MediaStore Downloads.
-        runCatching { SessionBackup.install(context) }
-            .onFailure { L.e(TAG, "Session backup receiver failed", it) }
+        if (isMainProcess) {
+            runCatching { SessionBackup.install(context) }
+                .onFailure { L.e(TAG, "Session backup receiver failed", it) }
+        }
 
         // The secondary dexes are injected into the app classloader's
         // dexElements some time after onCreate (dextricks async init). Retry

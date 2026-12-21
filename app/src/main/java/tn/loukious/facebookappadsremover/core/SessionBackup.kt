@@ -46,12 +46,10 @@ import java.util.Locale
  * means FB cannot write arbitrary /sdcard paths. Instead the FB process
  * round-trips a single JSON through MediaStore Downloads
  * (Download/FacebookAppAdsRemover/): an app can always read back the files
- * it contributed, so no permissions are needed in either direction. The JSON
- * additionally carries the captured ViewerContext session (AccountHook's
- * fbar_account store) for reference.
+ * it contributed, so no permissions are needed in either direction.
  *
  * Triggered by broadcasts from the module app because the FB process is the
- * only side that can reach both the session files and the captured cookies.
+ * only side that can reach the session files.
  */
 object SessionBackup {
 
@@ -119,7 +117,11 @@ object SessionBackup {
             val nonce = intent.getStringExtra(EXTRA_NONCE)
             fun run(name: String, work: () -> Unit) = Thread {
                 requestNonce.set(nonce)
-                work()
+                // Nothing here may escape: an uncaught exception closes Facebook.
+                runCatching(work).onFailure {
+                    L.e(TAG, "$name failed", it)
+                    toast(app, false, "Something went wrong — check the module log")
+                }
             }.apply { this.name = name }.start()
             when (intent.action) {
                 ACTION_EXPORT -> run("fbar-session-export") { exportSession(app) }
