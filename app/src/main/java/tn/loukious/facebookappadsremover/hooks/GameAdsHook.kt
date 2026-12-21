@@ -404,14 +404,6 @@ object GameAdsHook {
     // ------------------------------------------------------------------
 
     /**
-     * True when the shared discovery cache already carries this hook's
-     * class-map entry — a cache written before the game-ads port must force
-     * a rescan (checked from ModuleMain.installFromCache).
-     */
-    fun cachePresent(context: Context): Boolean =
-        runCatching { MethodCache.loadClass(context, CACHE_KEY) }.getOrNull() != null
-
-    /**
      * Cache-hit install through the shared class map: reads the stored
      * bridge-class CSV and delegates to [installCached]. No-op on a miss;
      * the "absent" sentinel means the anchors found nothing on this build

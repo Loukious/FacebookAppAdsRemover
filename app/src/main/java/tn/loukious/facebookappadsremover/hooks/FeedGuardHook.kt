@@ -67,6 +67,9 @@ object FeedGuardHook {
     // zero usable hooks on FB 580. Rediscover once for the shared rule engine.
     const val CACHE_KEY = "feed.guard.classes.rule-engine-v2"
 
+    /** Class-map entry written when discovery itself failed: scan again next launch. */
+    const val RETRY = "retry"
+
     /** Role prefixes in the cached/returned class list. */
     private const val ROLE_CSR = "csr:"
     private const val ROLE_LATE = "late:"
@@ -441,15 +444,6 @@ object FeedGuardHook {
     // ------------------------------------------------------------------
 
     /**
-     * True when the shared discovery cache already carries this hook's
-     * class-map entry — a cache written before the feed-guard port must
-     * force a rescan (checked from ModuleMain.installFromCache).
-     */
-    fun cachePresent(context: Context): Boolean =
-        runCatching { MethodCache.loadClass(context, CACHE_KEY) }.getOrNull()
-            ?.let { it != "retry" } == true
-
-    /**
      * Cache-hit install through the shared class map: reads the stored
      * role-prefixed CSV and delegates to [installCached]. No-op on a miss;
      * the "absent" sentinel means the anchors found nothing on this build.
@@ -489,10 +483,10 @@ object FeedGuardHook {
     ): String {
         val found = runCatching { install(module, bridge, classLoader, context) }
             .onFailure { L.e(TAG, "installation failed", it) }
-            .getOrNull() ?: return "retry"
+            .getOrNull() ?: return RETRY
         // An empty scan on an unsupported FB version is genuinely absent.
         // A DexKit exception is not absence and must be retried next launch.
-        if (lastDiscoveryFailed) return "retry"
+        if (lastDiscoveryFailed) return RETRY
         return found.takeIf { it.isNotEmpty() }?.joinToString(",") ?: "absent"
     }
 
