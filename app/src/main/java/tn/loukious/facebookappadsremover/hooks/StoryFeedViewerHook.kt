@@ -1,6 +1,5 @@
 package tn.loukious.facebookappadsremover.hooks
 
-import tn.loukious.facebookappadsremover.core.Discovery
 import tn.loukious.facebookappadsremover.core.HookTarget
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
@@ -29,6 +28,7 @@ import java.lang.reflect.Method
 object StoryFeedViewerHook {
 
     private const val TAG = "FBAR.Feed"
+    private const val LABEL = "story viewer render"
 
     /** Cache key — stored in MethodCache's methods map, not its class map. */
     const val CACHE_KEY = "feed.storyViewerRender"
@@ -50,51 +50,16 @@ object StoryFeedViewerHook {
         }
     }
 
-    /**
-     * Finds and hooks the render method — the exact hook the mod installed.
-     *
-     * @return the hooked methods for the discovery cache, or null if none.
-     */
-    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? {
-        val report = try {
-            Discovery().discover(bridge, classLoader, listOf(target)).first()
-        } catch (t: Throwable) {
-            L.w(TAG, "DexKit query failed for story viewer render", t)
-            return null
-        }
-        return if (report.status == Discovery.Status.FOUND) {
-            hookRender(module, report.methods)
-        } else {
-            L.w(TAG, "${report.status} story viewer render (anchor: $RENDER_ANCHOR)")
-            null
-        }
-    }
+    /** DexKit path. @return the hooked methods for the discovery cache, or null if none. */
+    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? =
+        hook(module, MethodHooks.discover(bridge, classLoader, TAG, LABEL, listOf(target)))
 
-    /** Cache-hit path: hook the previously discovered render method(s) directly. */
-    fun installCached(module: XposedInterface, methods: List<Method>): Boolean {
-        if (methods.isEmpty()) return false
-        return hookRender(module, methods) != null
-    }
+    /** Cache-hit path: hook the previously discovered methods directly. */
+    fun installCached(module: XposedInterface, methods: List<Method>): Boolean =
+        hook(module, methods) != null
 
-    private fun hookRender(module: XposedInterface, methods: List<Method>): List<Method>? {
-        val hooked = ArrayList<Method>(methods.size)
-        for (m in methods) {
-            // R8 can centralize the anchor literal into a dispatch table —
-            // same guard as AdFilterHook.install.
-            if (tn.loukious.facebookappadsremover.hooks.AdFilterHook.isStringDispatchTable(m)) {
-                L.w(TAG, "skipping string-table method for story viewer: ${m.declaringClass.name}.${m.name}")
-                continue
-            }
-            try {
-                module.hook(m).intercept(BlockRenderHook)
-                hooked.add(m)
-                L.i(TAG, "hooked story viewer render: ${m.declaringClass.name}.${m.name}/${m.parameterCount}")
-            } catch (t: Throwable) {
-                L.w(TAG, "hook failed on ${m.declaringClass.name}.${m.name}", t)
-            }
-        }
-        return if (hooked.isEmpty()) null else hooked
-    }
+    private fun hook(module: XposedInterface, methods: List<Method>): List<Method>? =
+        MethodHooks.hookAll(module, TAG, LABEL, methods, BlockRenderHook)
 
     /** N38Ias3 port: return null while the stories toggle is on. */
     private object BlockRenderHook : Hooker {

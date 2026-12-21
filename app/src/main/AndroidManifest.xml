@@ -9,7 +9,7 @@
         android:protectionLevel="signature" />
     <uses-permission android:name="tn.loukious.facebookappadsremover.permission.SESSION_BACKUP" />
 
-    <!-- Apply changes relaunches Facebook (package visibility, API 30+). -->
+    <!-- Broadcasts to Facebook need package visibility (API 30+). -->
     <queries>
         <package android:name="com.facebook.katana" />
     </queries>

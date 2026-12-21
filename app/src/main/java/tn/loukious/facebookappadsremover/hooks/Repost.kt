@@ -113,7 +113,6 @@ object Repost {
         val videoId: String,
         val commentId: String,
         val commentPosted: Boolean,
-        val commentError: String?,
     )
 
     // ---------------------------------------------------------------- open
@@ -436,7 +435,7 @@ object Repost {
                     busy = false
                     status.text = "Page load error: $msg"
                     // Mod: a separate error popup (pO4Tj.T7Puc helper).
-                    if (pages.isEmpty()) {
+                    if (pages.isEmpty() && !activity.isFinishing && !activity.isDestroyed) {
                         AlertDialog.Builder(activity)
                             .setTitle("Repost Facebook Video")
                             .setMessage("Page load error: $msg")
@@ -450,6 +449,8 @@ object Repost {
          *  restore the saved selection by id. */
         private fun renderRows() {
             rows.removeAllViews()
+            // A page missing from the new list must not stay selected unseen.
+            selected = null
             val savedId = getPref(KEY_SELECTED_PAGE)
             val group = RadioGroup(activity)
             for ((index, page) in pages.withIndex()) {
@@ -594,7 +595,7 @@ object Repost {
             L.i(TAG, "video posted: id=$videoId")
 
             // No comment → posting is complete.
-            if (comment.isBlank()) return PostOutcome(videoId, "", false, null)
+            if (comment.isBlank()) return PostOutcome(videoId, "", false)
 
             // Mod: Handler().postDelayed(r, 500) — give Facebook a moment to
             // finish processing the video before commenting. We are already
@@ -606,27 +607,15 @@ object Repost {
                     listOf("access_token" to page.accessToken, "message" to comment))
                 val commentId = JSONObject(commentBody).getString("id")
                 L.i(TAG, "comment posted: id=$commentId")
-                PostOutcome(videoId, commentId, true, null)
+                PostOutcome(videoId, commentId, true)
             } catch (e: Exception) {
                 // The video is already posted; preserve that distinction in
                 // the completion Toast instead of treating the whole repost
                 // as failed.
                 L.w(TAG, "comment post failed: ${e.message}")
-                PostOutcome(videoId, "", false, e.message)
+                PostOutcome(videoId, "", false)
             }
         }
-    }
-
-    /**
-     * The best captured video URL, by the same ladder the card summary uses:
-     * Page repost is different from download: Graph's `file_url` accepts one
-     * URL, while every embedded playlist rendition is a video-only DASH
-     * track. Prefer the highest-quality captured progressive/muxed MP4 and
-     * only fall back to a split video track when there is no muxed candidate
-     * at all (which also covers genuinely silent source videos).
-     */
-    internal fun bestVideoUrl(video: DownloadHook.VideoData): String? {
-        return bestVideoQuality(video)?.url
     }
 
     private fun bestVideoQuality(video: DownloadHook.VideoData): RepostMediaSelector.Candidate? {

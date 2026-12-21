@@ -75,10 +75,6 @@ class SessionRequestStateTest {
         val restored = SessionRequestState(requests.snapshot(), requests.kindsSnapshot())
 
         assertEquals(SessionRequestKind.DIAGNOSTICS_SHARE, restored.kindOf("share"))
-        assertTrue(restored.kindOf("import")!!.requiresRestart(ok = true))
-        assertFalse(restored.kindOf("import")!!.requiresRestart(ok = false))
-        assertFalse(restored.kindOf("export")!!.requiresRestart(ok = true))
-        assertFalse(restored.kindOf("save")!!.requiresRestart(ok = true))
         assertTrue(restored.consume("import"))
         assertEquals(SessionRequestKind.EXPORT, restored.kindOf("export"))
         assertEquals(null, restored.kindOf("import"))
@@ -87,6 +83,5 @@ class SessionRequestStateTest {
     @Test fun aLegacyUntypedReplyCannotBeMistakenForAnImport() {
         val requests = SessionRequestState(setOf("legacy"))
         assertEquals(SessionRequestKind.LEGACY, requests.kindOf("legacy"))
-        assertFalse(requests.kindOf("legacy")!!.requiresRestart(ok = true))
     }
 }

@@ -1,7 +1,6 @@
 package tn.loukious.facebookappadsremover.hooks
 
 import android.content.Context
-import tn.loukious.facebookappadsremover.BuildConfig
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.MethodCache
 import tn.loukious.facebookappadsremover.core.Settings
@@ -63,20 +62,13 @@ object FeedGuardHook {
 
     private const val TAG = "FBAR.FeedGuard"
 
-    // ------------------------------------------------------------------
-    // Cache (own prefs file, host+module version keyed)
-    // ------------------------------------------------------------------
-
-    /** Old "fbar_feed_guard_cache.properties" — same role, prefs-backed now. */
-    private const val CACHE_PREFS = "fbar_feed_guard_cache"
-    private const val KEY_HOST_VERSION = "version"
-    private const val KEY_MODULE_VERSION = "moduleVersion"
-    private const val KEY_CLASSES = "classes"
-
     /** MethodCache class-map key when persisting through the shared cache. */
     // The previous sponsored-only snapshot contained eleven class names but
     // zero usable hooks on FB 580. Rediscover once for the shared rule engine.
     const val CACHE_KEY = "feed.guard.classes.rule-engine-v2"
+
+    /** Class-map entry written when discovery itself failed: scan again next launch. */
+    const val RETRY = "retry"
 
     /** Role prefixes in the cached/returned class list. */
     private const val ROLE_CSR = "csr:"
@@ -92,7 +84,6 @@ object FeedGuardHook {
     private const val GRAPHQL_MULTI_ADS_FEED_UNIT_CLASS = "com.facebook.graphql.model.GraphQLFBMultiAdsFeedUnit"
     private const val GRAPHQL_QUICK_PROMO_FEED_UNIT_CLASS =
         "com.facebook.graphql.model.GraphQLQuickPromotionNativeTemplateFeedUnit"
-    private const val FB_USER_SESSION_CLASS = "com.facebook.auth.usersession.FbUserSession"
     private const val IMMUTABLE_LIST_CLASS = "com.google.common.collect.ImmutableList"
 
     /** Batch anchor strings — the year-versioned filters log their own names. */
@@ -117,11 +108,14 @@ object FeedGuardHook {
     private const val FEED_UNIT_COMPONENT_NAME = "NewsFeedFeedUnitComponent"
     private const val FEED_WRAPPER_COMPONENT_NAME = "LoggingComponent"
 
-    /** Categories that mark a feed unit as an ad (constants of GraphQLFeedStoryCategory-like enums). */
-    private val FEED_AD_CATEGORY_VALUES = setOf(
+    /**
+     * Categories that mark a feed unit as an ad (constants of
+     * GraphQLFeedStoryCategory-like enums). PROMOTION (Threads posts) and
+     * ENGAGEMENT_QP (friend suggestions) are not ads: each has its own toggle
+     * in [FeedContentRules].
+     */
+    internal val FEED_AD_CATEGORY_VALUES = setOf(
         "SPONSORED",
-        "PROMOTION",
-        "ENGAGEMENT_QP",
         "AD",
         "ADVERTISEMENT",
         "BANNER",
@@ -204,7 +198,7 @@ object FeedGuardHook {
     private fun inspector(): FeedItemInspector {
         feedInspector?.let { return it }
         return synchronized(this) {
-            feedInspector ?: FeedItemInspector(emptyList())
+            feedInspector ?: FeedItemInspector()
                 .also { feedInspector = it }
         }
     }
@@ -225,7 +219,6 @@ object FeedGuardHook {
         module: XposedInterface,
         bridge: DexKitBridge,
         classLoader: ClassLoader,
-        context: Context,
     ): List<String> {
         appClassLoader = classLoader
         val found = LinkedHashSet<String>()
@@ -370,7 +363,6 @@ object FeedGuardHook {
     fun installCached(
         module: XposedInterface,
         classLoader: ClassLoader,
-        context: Context,
         cached: Set<String>,
     ): Boolean {
         if (cached.isEmpty()) return false
@@ -446,45 +438,8 @@ object FeedGuardHook {
     }
 
     // ------------------------------------------------------------------
-    // Cache persistence (old saveFeedGuardCandidateCache / loadCached…)
-    // ------------------------------------------------------------------
-
-    /**
-     * Persists the discovered class list. Invalidate on host update (names
-     * are per-build obfuscated) or module update (hook logic may change).
-     */
-    fun saveCache(context: Context, names: List<String>) {
-        if (names.isEmpty()) return
-        runCatching {
-            context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
-                .putInt(KEY_HOST_VERSION, hostVersionCode(context))
-                .putString(KEY_MODULE_VERSION, moduleVersionKey())
-                .putStringSet(KEY_CLASSES, names.toSet())
-                .apply()
-            L.i(TAG, "cache saved: ${names.size} class(es)")
-        }.onFailure { L.w(TAG, "cache save failed", it) }
-    }
-
-    /** Reads the cache back, or null when absent/stale. */
-    fun loadCache(context: Context): Set<String>? = runCatching {
-        val prefs = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-        if (prefs.getInt(KEY_HOST_VERSION, -1) != hostVersionCode(context)) return null
-        if (prefs.getString(KEY_MODULE_VERSION, "") != moduleVersionKey()) return null
-        prefs.getStringSet(KEY_CLASSES, emptySet())?.takeIf { it.isNotEmpty() }
-    }.getOrNull()
-
-    // ------------------------------------------------------------------
     // ModuleMain wiring (shared MethodCache class-map channel)
     // ------------------------------------------------------------------
-
-    /**
-     * True when the shared discovery cache already carries this hook's
-     * class-map entry — a cache written before the feed-guard port must
-     * force a rescan (checked from ModuleMain.installFromCache).
-     */
-    fun cachePresent(context: Context): Boolean =
-        runCatching { MethodCache.loadClass(context, CACHE_KEY) }.getOrNull()
-            ?.let { it != "retry" } == true
 
     /**
      * Cache-hit install through the shared class map: reads the stored
@@ -499,7 +454,7 @@ object FeedGuardHook {
             state == "absent" -> L.i(TAG, "anchor not found on this build — skipping")
             else -> {
                 val fullyRestored = runCatching {
-                installCached(module, classLoader, context, state.split(',').toSet())
+                installCached(module, classLoader, state.split(',').toSet())
                 }.onFailure { L.e(TAG, "cached installation failed", it) }
                     .getOrDefault(false)
                 if (!fullyRestored) {
@@ -524,23 +479,14 @@ object FeedGuardHook {
         classLoader: ClassLoader,
         context: Context,
     ): String {
-        val found = runCatching { install(module, bridge, classLoader, context) }
+        val found = runCatching { install(module, bridge, classLoader) }
             .onFailure { L.e(TAG, "installation failed", it) }
-            .getOrNull() ?: return "retry"
+            .getOrNull() ?: return RETRY
         // An empty scan on an unsupported FB version is genuinely absent.
         // A DexKit exception is not absence and must be retried next launch.
-        if (lastDiscoveryFailed) return "retry"
+        if (lastDiscoveryFailed) return RETRY
         return found.takeIf { it.isNotEmpty() }?.joinToString(",") ?: "absent"
     }
-
-    private fun hostVersionCode(context: Context): Int = runCatching {
-        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-        if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt()
-        else @Suppress("DEPRECATION") pi.versionCode
-    }.getOrDefault(-1)
-
-    /** The old feedGuardCacheModuleKey format. */
-    private fun moduleVersionKey(): String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     // ------------------------------------------------------------------
     // Structural method resolution (shared by both entry points)
@@ -1054,27 +1000,16 @@ object FeedGuardHook {
      * matched structurally: category getters are 0-arg methods returning an
      * enum whose constants include SPONSORED/PROMOTION; children are probed
      * by score (GraphQLFeedUnitEdge > graphql model > com.facebook.*).
-     *
-     * Constructed with the story-pool item contract types when available;
-     * with an empty collection — the component guard's configuration — the
-     * contract accessors resolve to null and [edgeFrom] falls back to
-     * shape-based child resolution.
      */
-    private class FeedItemInspector(itemContractTypes: Collection<Class<*>>) {
-        private val itemModelAccessor = resolveItemModelAccessor(itemContractTypes)
-        private val itemEdgeAccessor = resolveItemEdgeAccessor(itemContractTypes)
-        private val itemNetworkAccessor = resolveItemNetworkAccessor(itemContractTypes)
+    private class FeedItemInspector {
         private val categoryMethodCache = ConcurrentHashMap<Class<*>, Method>()
         private val edgeAccessorCache = ConcurrentHashMap<Class<*>, Method>()
-        private val edgeCategoryAccessorCache = ConcurrentHashMap<Class<*>, Method>()
         private val feedUnitAccessorCache = ConcurrentHashMap<Class<*>, Method>()
         private val backendDataAccessorCache = ConcurrentHashMap<Class<*>, Method>()
         private val typeNameMethodCache = ConcurrentHashMap<Class<*>, Method>()
 
         private data class FeedItemFacts(
-            val modelCategory: String?,
             val edgeCategory: String?,
-            val network: Boolean?,
             val inflatedUnitClass: String?,
             val inflatedTypeName: String?,
             val backendUnitClass: String?,
@@ -1084,10 +1019,7 @@ object FeedGuardHook {
         /** The same category signal used by the classic feed's category rules. */
         fun categoryForFilter(value: Any?): String? {
             if (value == null) return null
-            val model = invokeNoThrow(itemModelAccessor, value)
-            val edge = edgeFrom(value)
-            return readCategory(model) ?: readCategory(value) ?:
-                readEdgeCategory(edge) ?: readCategory(edge)
+            return readCategory(value) ?: readCategory(edgeFrom(value))
         }
 
         /** Cached rows often wrap the GraphQL edge in a storage-pool item. */
@@ -1108,7 +1040,7 @@ object FeedGuardHook {
         }
 
         /**
-         * The strict check the feed guard filters on: model/edge category
+         * The strict check the feed guard filters on: edge category
          * (with safe-container categories exempting the item), then the
          * inflated unit's class and type name. Never true for organic
          * content — that's what separates it from the heuristic signal scan
@@ -1117,17 +1049,8 @@ object FeedGuardHook {
         fun isDefinitelySponsoredFeedItem(value: Any?): Boolean {
             if (value == null) return false
 
-            val model = invokeNoThrow(itemModelAccessor, value)
-            val modelCategory = readCategory(model)
-            if (isSafeFeedContainerCategory(modelCategory)) {
-                return false
-            }
-            if (isSponsoredFeedCategory(modelCategory)) {
-                return true
-            }
-
             val edge = edgeFrom(value)
-            val edgeCategory = readEdgeCategory(edge) ?: readCategory(edge)
+            val edgeCategory = readCategory(edge)
             if (isSafeFeedContainerCategory(edgeCategory)) {
                 return false
             }
@@ -1163,29 +1086,24 @@ object FeedGuardHook {
             if (item == null) return "null"
 
             val facts = factsFor(item)
-            val modelCategory = facts.modelCategory ?: "unknown"
             val edgeCategory = facts.edgeCategory ?: "unknown"
-            val network = facts.network?.toString() ?: "unknown"
             val inflatedUnitClass = facts.inflatedUnitClass ?: "null"
             val inflatedTypeName = facts.inflatedTypeName ?: "unknown"
             val backendUnitClass = facts.backendUnitClass ?: "null"
             val backendTypeName = facts.backendTypeName ?: "unknown"
 
-            return "modelCat=$modelCategory edgeCat=$edgeCategory " +
-                "isAdDef=${isDefinitelySponsoredFeedItem(item)} network=$network " +
+            return "edgeCat=$edgeCategory " +
+                "isAdDef=${isDefinitelySponsoredFeedItem(item)} " +
                 "wrapper=${item.javaClass.name} inflated=$inflatedUnitClass/$inflatedTypeName " +
                 "backend=$backendUnitClass/$backendTypeName"
         }
 
         private fun factsFor(item: Any?): FeedItemFacts {
-            val model = invokeNoThrow(itemModelAccessor, item)
             val edge = edgeFrom(item)
             val feedUnit = feedUnitFrom(edge)
             val backendData = backendDataFrom(edge)
             return FeedItemFacts(
-                modelCategory = readCategory(model),
-                edgeCategory = readEdgeCategory(edge) ?: readCategory(edge),
-                network = invokeNoThrow(itemNetworkAccessor, item) as? Boolean,
+                edgeCategory = readCategory(edge),
                 inflatedUnitClass = feedUnit?.javaClass?.name,
                 inflatedTypeName = readTypeName(feedUnit),
                 backendUnitClass = backendData?.javaClass?.name,
@@ -1197,19 +1115,13 @@ object FeedGuardHook {
             if (value == null) return null
             if (value.javaClass.name == GRAPHQL_FEED_UNIT_EDGE_CLASS) return value
 
-            invokeNoThrow(itemEdgeAccessor, value)?.let { directEdge ->
-                if (directEdge.javaClass.name == GRAPHQL_FEED_UNIT_EDGE_CLASS) {
-                    return directEdge
-                }
-            }
-
-            val fallback = cachedMethod(edgeAccessorCache, value.javaClass) {
+            val accessor = cachedMethod(edgeAccessorCache, value.javaClass) {
                 resolveChildAccessor(value) { candidateValue ->
                     candidateValue != null &&
                         candidateValue.javaClass.name == GRAPHQL_FEED_UNIT_EDGE_CLASS
                 }
             }
-            return invokeNoThrow(fallback, value)
+            return invokeNoThrow(accessor, value)
         }
 
         private fun feedUnitFrom(edge: Any?): Any? {
@@ -1236,15 +1148,6 @@ object FeedGuardHook {
                 }
             }
             return invokeNoThrow(accessor, edge)
-        }
-
-        private fun readEdgeCategory(value: Any?): String? {
-            if (value == null) return null
-
-            val accessor = cachedMethod(edgeCategoryAccessorCache, value.javaClass) {
-                findCategoryAccessor(value.javaClass)
-            }
-            return invokeNoThrow(accessor, value)?.toString()
         }
 
         private fun resolveNamedNoArgAccessor(type: Class<*>, methodName: String): Method? {
@@ -1295,42 +1198,6 @@ object FeedGuardHook {
             cache[type]?.let { return it }
             val resolved = resolver() ?: return null
             return cache.putIfAbsent(type, resolved) ?: resolved
-        }
-
-        private fun resolveItemModelAccessor(itemContractTypes: Collection<Class<*>>): Method? {
-            return itemContractTypes
-                .asSequence()
-                .flatMap { type -> allInstanceMethods(type).asSequence() }
-                .firstOrNull { candidate ->
-                    candidate.parameterCount == 0 &&
-                        candidate.name != "clone" &&
-                        !candidate.returnType.isPrimitive &&
-                        candidate.returnType != Any::class.java &&
-                        candidate.returnType != String::class.java &&
-                        !candidate.returnType.isEnum
-                }?.apply { isAccessible = true }
-        }
-
-        private fun resolveItemEdgeAccessor(itemContractTypes: Collection<Class<*>>): Method? {
-            return itemContractTypes
-                .asSequence()
-                .flatMap { type -> allInstanceMethods(type).asSequence() }
-                .firstOrNull { candidate ->
-                    candidate.parameterCount == 0 &&
-                        candidate.name != "clone" &&
-                        (candidate.returnType == Any::class.java ||
-                            candidate.returnType.name == GRAPHQL_FEED_UNIT_EDGE_CLASS)
-                }?.apply { isAccessible = true }
-        }
-
-        private fun resolveItemNetworkAccessor(itemContractTypes: Collection<Class<*>>): Method? {
-            return itemContractTypes
-                .asSequence()
-                .flatMap { type -> allInstanceMethods(type).asSequence() }
-                .firstOrNull { candidate ->
-                    candidate.parameterCount == 0 &&
-                        candidate.returnType == Boolean::class.javaPrimitiveType
-                }?.apply { isAccessible = true }
         }
 
         /**

@@ -103,6 +103,15 @@ class Discovery {
                 clinitOnly.append(hit.declaredClassName).append(' ')
                 continue
             }
+            // R8 string-constant dispatch tables (`static String m(int)`) hold
+            // centralized literals for half the app; drop them at discovery
+            // time so they never pollute the cache or trigger action conflicts.
+            if (java.lang.reflect.Modifier.isStatic(hit.modifiers) &&
+                hit.returnTypeName == "java.lang.String" &&
+                hit.paramTypeNames == listOf("int")
+            ) {
+                continue
+            }
             val method = runCatching { hit.getMethodInstance(classLoader) }
                 .onFailure {
                     // The cause matters: a ClassNotFound here means the scanned

@@ -68,6 +68,39 @@ class ReelFactorySignatureTest {
         assertSame(nativeSecondaryText, template[3])
     }
 
+    // Actual 591 shape (X.02zK.A00): the 587 arguments with the component
+    // context and the factory's own instance inserted after the icon.
+    private val facebook591 = facebook578.toMutableList().apply {
+        add(3, "X.Primary")
+        add("boolean")
+        addAll(7, listOf("X.Context", "X.Factory"))
+    }
+
+    @Test fun facebook591InsertedArgumentsShiftTheRestAndSurviveTheCopy() {
+        assertEquals(23, facebook591.size)
+        val layout = ReelFactorySignature.layout(facebook591)!!
+        assertEquals(listOf(2, 4, 5, 6), (2..5).map(layout::argumentIndex))
+        assertEquals((9..21).toList(), (6..18).map(layout::argumentIndex))
+        val nativeContext = Any()
+        val template = arrayOfNulls<Any>(facebook591.size).apply {
+            this[3] = Any()
+            this[7] = nativeContext
+            this[22] = true
+        }
+        val copied = layout.copyTemplate(template)
+        assertNull(copied[3])
+        assertSame(nativeContext, copied[7])
+        assertEquals(true, copied[22])
+    }
+
+    @Test fun insertedArgumentsMustBeTwoOpaqueFacebookObjects() {
+        for (known in listOf("java.lang.String", "int", "kotlin.jvm.functions.Function1")) {
+            assertFalse(ReelFactorySignature.accepts(facebook591.toMutableList().apply { this[7] = known }))
+        }
+        assertFalse(ReelFactorySignature.accepts(facebook591.toMutableList().apply { removeAt(7) }))
+        assertFalse(ReelFactorySignature.accepts(facebook591.toMutableList().apply { add(7, "X.More") }))
+    }
+
     @Test fun legacyTemplateKeepsItsPrimaryLabelAndExtraFlags() {
         val types = facebook578 + "boolean"
         val layout = ReelFactorySignature.layout(types)!!

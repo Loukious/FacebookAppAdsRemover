@@ -86,6 +86,9 @@ internal object FeedFilterDiagnostics {
         handler.postDelayed({ logHealth("90s") }, 90_000L)
     }
 
+    /** True while a full DexKit scan is still running in this process. */
+    @Volatile var discovering = false
+
     fun logHealth(stage: String) {
         val now = SystemClock.uptimeMillis()
         FeedPipeline.values().forEach { pipeline ->
@@ -95,7 +98,8 @@ internal object FeedFilterDiagnostics {
             val evaluated = stats.aiEvaluated.get()
             val last = stats.lastInvoke.get()
             val state = when {
-                installed == 0 -> "NO_HOOK"
+                // A first launch scans for minutes; that is not a missing hook.
+                installed == 0 -> if (discovering) "DISCOVERING" else "NO_HOOK"
                 calls == 0 -> "HOOK_INSTALLED_NOT_INVOKED"
                 stats.inspected.get() == 0L && pipeline != FeedPipeline.LITHO_RENDER ->
                     "INVOKED_NO_ITEMS"

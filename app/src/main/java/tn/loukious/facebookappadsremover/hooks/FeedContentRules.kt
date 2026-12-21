@@ -23,6 +23,9 @@ internal object FeedContentRules {
         "MULTI_FB_STORIES_TRAY" to Settings.FEED_STORIES,
     )
 
+    /** Categories with a toggle of their own; none of them may count as an ad. */
+    val toggledCategories: Set<String> get() = categorySettings.keys
+
     fun enabledCategoryNames(): Set<String> = config().enabledCategories +
         (if (Settings.getBoolean(Settings.ADS_NEWS_FEED, true)) setOf("SPONSORED") else emptySet())
 

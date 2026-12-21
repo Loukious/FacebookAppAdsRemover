@@ -1,7 +1,7 @@
 package tn.loukious.facebookappadsremover.core
 
 import android.content.Context
-import android.os.Build
+import android.content.SharedPreferences
 import tn.loukious.facebookappadsremover.BuildConfig
 import java.lang.reflect.Method
 
@@ -23,17 +23,24 @@ object MethodCache {
      */
     private const val KEY_SCHEMA = "schema"
     private const val KEY_MODULE_VERSION = "moduleVersion"
-    private const val CACHE_SCHEMA = 4 // Removed shopping guard + split ad families.
+    private const val CACHE_SCHEMA = 6 // Facebook 591 PA select, Reels ad query caller, string-table filter.
     private const val KEY_TARGETS = "targets" // "key=Class#m:p,p;Class#m:p;\n..." per line
     private const val KEY_CLASS_PREFIX = "class:"
 
+    /** The cache, or null when another Facebook/module/schema version wrote it. */
+    private fun currentPrefs(context: Context): SharedPreferences? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val hostVersion = HostVersion.code(context)
+        return prefs.takeIf {
+            hostVersion > 0 && it.getInt(KEY_VERSION, -1) == hostVersion &&
+                it.getInt(KEY_SCHEMA, -1) == CACHE_SCHEMA &&
+                it.getInt(KEY_MODULE_VERSION, -1) == BuildConfig.VERSION_CODE
+        }
+    }
+
     /** Cached hook methods for the current FB version, or null on miss. */
     fun loadMethods(context: Context, classLoader: ClassLoader): Map<String, List<Method>>? {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val hostVersion = versionCode(context)
-        if (hostVersion <= 0 || prefs.getInt(KEY_VERSION, -1) != hostVersion) return null
-        if (prefs.getInt(KEY_SCHEMA, -1) != CACHE_SCHEMA) return null
-        if (prefs.getInt(KEY_MODULE_VERSION, -1) != BuildConfig.VERSION_CODE) return null
+        val prefs = currentPrefs(context) ?: return null
         val all = prefs.getString(KEY_TARGETS, null) ?: return null
         return decodeMethods(all, classLoader).also { methods ->
             if (methods == null) {
@@ -76,11 +83,7 @@ object MethodCache {
 
     /** Cached auxiliary class name (e.g. the newsfeed filter Runnable). */
     fun loadClass(context: Context, key: String): String? {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val hostVersion = versionCode(context)
-        if (hostVersion <= 0 || prefs.getInt(KEY_VERSION, -1) != hostVersion) return null
-        if (prefs.getInt(KEY_SCHEMA, -1) != CACHE_SCHEMA) return null
-        if (prefs.getInt(KEY_MODULE_VERSION, -1) != BuildConfig.VERSION_CODE) return null
+        val prefs = currentPrefs(context) ?: return null
         return prefs.getString(KEY_CLASS_PREFIX + key, null)?.takeIf { it.isNotBlank() }
     }
 
@@ -91,7 +94,7 @@ object MethodCache {
     }
 
     fun store(context: Context, methods: Map<String, List<Method>>, classes: Map<String, String>) {
-        val hostVersion = versionCode(context)
+        val hostVersion = HostVersion.code(context)
         if (hostVersion <= 0) {
             android.util.Log.w("FBAR.Cache", "Unknown Facebook version; skipping cache write")
             return
@@ -149,10 +152,4 @@ object MethodCache {
         "char" -> java.lang.Character.TYPE
         else -> runCatching { Class.forName(name, false, cl) }.getOrNull()
     }
-
-    private fun versionCode(context: Context): Int = runCatching {
-        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt()
-        else @Suppress("DEPRECATION") pi.versionCode
-    }.getOrDefault(-1)
 }

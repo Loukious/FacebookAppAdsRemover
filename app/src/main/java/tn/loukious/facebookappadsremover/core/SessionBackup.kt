@@ -6,17 +6,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Binder
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.Parcel
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import tn.loukious.facebookappadsremover.hooks.AccountHook
@@ -48,12 +46,10 @@ import java.util.Locale
  * means FB cannot write arbitrary /sdcard paths. Instead the FB process
  * round-trips a single JSON through MediaStore Downloads
  * (Download/FacebookAppAdsRemover/): an app can always read back the files
- * it contributed, so no permissions are needed in either direction. The JSON
- * additionally carries the captured ViewerContext session (AccountHook's
- * fbar_account store) for reference.
+ * it contributed, so no permissions are needed in either direction.
  *
  * Triggered by broadcasts from the module app because the FB process is the
- * only side that can reach both the session files and the captured cookies.
+ * only side that can reach the session files.
  */
 object SessionBackup {
 
@@ -75,13 +71,6 @@ object SessionBackup {
 
     /** Signature permission (declared by the module app) required to send the actions above. */
     const val SENDER_PERMISSION = "tn.loukious.facebookappadsremover.permission.SESSION_BACKUP"
-
-    /**
-     * Ordered preparation returns an endpoint for each running Facebook
-     * process. The caller observes endpoint death before asking it to quit,
-     * then starts Facebook only after all acknowledged processes have exited.
-     */
-    const val ACTION_RESTART = FacebookRestartProtocol.ACTION_PREPARE
 
     /**
      * Diagnostics: collect this process's module log lines (an app may read
@@ -128,26 +117,16 @@ object SessionBackup {
             val nonce = intent.getStringExtra(EXTRA_NONCE)
             fun run(name: String, work: () -> Unit) = Thread {
                 requestNonce.set(nonce)
-                work()
+                // Nothing here may escape: an uncaught exception closes Facebook.
+                runCatching(work).onFailure {
+                    L.e(TAG, "$name failed", it)
+                    toast(app, false, "Something went wrong — check the module log")
+                }
             }.apply { this.name = name }.start()
             when (intent.action) {
                 ACTION_EXPORT -> run("fbar-session-export") { exportSession(app) }
                 ACTION_IMPORT -> run("fbar-session-import") { importLatest(app) }
                 ACTION_DIAGNOSTICS -> run("fbar-diagnostics") { sendReport(app) }
-                ACTION_RESTART -> {
-                    // Preparation has no side effects: a delayed broadcast or
-                    // abandoned request must never kill a newly opened app.
-                    val deadline = intent.getLongExtra(FacebookRestartProtocol.EXTRA_DEADLINE, 0)
-                    val now = SystemClock.elapsedRealtime()
-                    if (!isOrderedBroadcast || nonce.isNullOrBlank() || deadline <= now ||
-                        deadline - now > FacebookRestartProtocol.TIMEOUT_MS) return
-                    val extras = getResultExtras(true)
-                    extras.putBinder(
-                        FacebookRestartProtocol.ENDPOINT_PREFIX + android.os.Process.myPid(),
-                        RestartEndpoint(app, nonce, deadline),
-                    )
-                    setResultExtras(extras)
-                }
                 ACTION_IMPORT_DATA -> run("fbar-session-import") {
                     importData(app, intent.getStringExtra(EXTRA_DATA))
                 }
@@ -155,46 +134,16 @@ object SessionBackup {
         }
     }
 
-    /** A per-request capability; only the signature-authorized caller can stop us. */
-    private class RestartEndpoint(
-        private val context: Context,
-        private val nonce: String,
-        private val deadline: Long,
-    ) : Binder() {
-        private var stopRequested = false
-
-        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != FacebookRestartProtocol.TRANSACTION_STOP) {
-                return super.onTransact(code, data, reply, flags)
-            }
-            data.enforceInterface(FacebookRestartProtocol.DESCRIPTOR)
-            if (context.checkCallingPermission(SENDER_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-                throw SecurityException("Restart requires the module signature permission")
-            }
-            val requestedNonce = data.readString()
-            synchronized(this) {
-                if (requestedNonce != nonce || data.dataAvail() != 0 || stopRequested ||
-                    SystemClock.elapsedRealtime() >= deadline) return true
-                stopRequested = true
-            }
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (SystemClock.elapsedRealtime() < deadline) {
-                    L.i(TAG, "confirmed restart requested by the module app")
-                    android.os.Process.killProcess(android.os.Process.myPid())
-                }
-            }, 200)
-            return true
-        }
-    }
-
-    /** Registers the actions — call from onAppCreated (FB process). */
+    /**
+     * Registers the actions. Main process only: a second one would answer the
+     * same request, writing the same files at the same time.
+     */
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     fun install(context: Context) {
         runCatching {
             val filter = IntentFilter(ACTION_EXPORT).apply {
                 addAction(ACTION_IMPORT)
                 addAction(ACTION_IMPORT_DATA)
-                addAction(ACTION_RESTART)
                 addAction(ACTION_DIAGNOSTICS)
             }
             // The receiver lives in Facebook's process and can read or overwrite
@@ -243,7 +192,9 @@ object SessionBackup {
             // relative-path -> base64 content; import writes each back verbatim.
             .put("files", payload)
 
-        val ok = writeMediaStore(context, name, json.toString().toByteArray())
+        val bytes = json.toString().toByteArray()
+        val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) writeMediaStore(context, name, bytes)
+        else writeDownloadsFile(name, bytes)
         if (ok) {
             L.i(TAG, "session exported: $name (${files.size} files: ${files.keys.joinToString()})")
             toast(context, true, "Session exported to Download/FacebookAppAdsRemover/$name")
@@ -257,7 +208,8 @@ object SessionBackup {
     // ------------------------------------------------------------------
 
     private fun importLatest(context: Context) {
-        val uri = latestExport(context)
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) latestExport(context)
+        else latestDownloadsFile()
         if (uri == null) {
             toast(context, false, "No export found in Download/FacebookAppAdsRemover")
             return
@@ -316,7 +268,12 @@ object SessionBackup {
 
         if (written > 0) {
             L.i(TAG, "session imported: $label ($written/${files.length()} files)")
-            toast(context, true, "Session restored ($written files) — force-stop Facebook and reopen")
+            toast(context, true, "Session restored ($written files) — open Facebook to use it")
+            // Running processes still hold the old session and could save it over
+            // the restored files; the delay lets the message go out.
+            Handler(Looper.getMainLooper()).postDelayed({
+                FacebookProcesses.killHooked(context)
+            }, 500)
         } else {
             L.e(TAG, "session import wrote nothing")
             toast(context, false, "Import failed — check the module log")
@@ -364,7 +321,29 @@ object SessionBackup {
         true
     }.getOrDefault(false)
 
+    /**
+     * Android 8.1/9 have no MediaStore.Downloads: use the public folder
+     * directly, which needs Facebook's own storage permission.
+     */
+    @Suppress("DEPRECATION")
+    private fun legacyExportDir(): File =
+        File(Environment.getExternalStorageDirectory(), EXPORT_DIR)
+
+    private fun writeDownloadsFile(displayName: String, bytes: ByteArray): Boolean = runCatching {
+        val dir = legacyExportDir().apply { mkdirs() }
+        File(dir, displayName).writeBytes(bytes)
+        true
+    }.getOrElse {
+        L.e(TAG, "Downloads write failed", it)
+        false
+    }
+
+    private fun latestDownloadsFile(): Uri? =
+        legacyExportDir().listFiles { f -> f.isFile && f.name.startsWith(EXPORT_PREFIX) }
+            ?.maxByOrNull { it.lastModified() }?.let(Uri::fromFile)
+
     /** Contributes a file to MediaStore Downloads (pending → write → publish). */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeMediaStore(context: Context, displayName: String, bytes: ByteArray): Boolean = runCatching {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -386,6 +365,7 @@ object SessionBackup {
     }
 
     /** The most recent FBAR-Session-*.json in Downloads (own contributions — no permission needed). */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun latestExport(context: Context): Uri? = runCatching {
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
