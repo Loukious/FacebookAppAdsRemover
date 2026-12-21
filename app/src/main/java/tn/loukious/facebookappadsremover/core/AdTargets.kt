@@ -17,7 +17,6 @@ import org.luckypray.dexkit.DexKitBridge
  *    boolean method (handled in AdFilterHook.installBannerScan).
  *  - Reels installer (ZZyGsYCYYeoF2gip6l1, 1165515–1166174): reels video-ad
  *    GraphQL fetch, banner-ad component render, shorts sponsored pool.
- *    Unportable hooks tracked in docs/unported-hooks.md.
  *
  * The mod hooked obfuscated names directly (X.3p5.A01, X.Xq6.A09, …) which
  * drift per release. The rewrite re-anchors each hook on strings that live
@@ -233,7 +232,7 @@ object AdTargets {
         // (X.7P4 / X.XoY / X.Xro / X.4rB / X.4pC in the mod's build) drift per
         // release, so each hook is re-anchored on in-method literals verified
         // against the installed 576.0.0.42.73 decompile. The rest of the map
-        // has no stable anchor and is tracked in docs/unported-hooks.md.
+        // has no stable anchor and is not ported.
 
         HookTarget(
             key = "ads.reelsVideoAdQuery",

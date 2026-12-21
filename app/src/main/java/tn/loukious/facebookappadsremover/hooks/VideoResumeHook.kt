@@ -380,7 +380,7 @@ object VideoResumeHook {
     // ------------------------------------------------------------ extractor
 
     /** One observation of the tracked player (mod: UVFD3BoJI5sq4SwfZZu0). */
-    class VideoInfo(val videoId: String, val paramInt: Int, val positionMs: Int)
+    class VideoInfo(val videoId: String, val positionMs: Int)
 
     /**
      * Reads only the player's media id. The contextual downloader needs this
@@ -408,7 +408,7 @@ object VideoResumeHook {
         val pos = positionMethod ?: return null
         val videoId = extractVideoId(player) ?: return null
         return runCatching {
-            VideoInfo(videoId, 0, (pos.invoke(player) as Number).toInt())
+            VideoInfo(videoId, (pos.invoke(player) as Number).toInt())
         }.getOrNull()
     }
 

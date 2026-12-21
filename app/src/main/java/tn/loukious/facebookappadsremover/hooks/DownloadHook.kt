@@ -1,16 +1,12 @@
 package tn.loukious.facebookappadsremover.hooks
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.DialogInterface
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodec
@@ -23,13 +19,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.BaseAdapter
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import tn.loukious.facebookappadsremover.BuildConfig
@@ -37,8 +28,6 @@ import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -78,7 +67,7 @@ import java.util.concurrent.Executors
  *     HD preselected, bottom row "Copy URL" / "Preview" / "Download".
  *     (The mod's card SD/HD buttons, eFLd3885l8N8rPYV87zB @ 1146430, are not
  *     ported: 576 dumps carry a single progressive URL, so they could only
- *     fail — see docs/unported-hooks.md.)
+ *     fail.)
  *     Item click (YJMDIpfpsAneohZjKEuU.onClick, 1056161): append "?dl=1"/
  *     "&dl=1" if missing, toast "quick_link.toast.downloading", dismiss,
  *     then dispatch: tag "mp4_no_audio" (DASH video-only) →
@@ -95,12 +84,9 @@ import java.util.concurrent.Executors
  *     key>, consumed as an NDJSON/SSE stream (accepted / s / progress /
  *     error / complete events) with a progress dialog, then a success dialog
  *     whose Download button runs the direct downloader. That service rotated
- *     its key on 2026-08-31 (v1.4.1 key revoked, HTTP 401 invalid_api_key —
- *     see docs/blockers.md), so the port muxes LOCALLY: download both
+ *     its key on 2026-08-31 (v1.4.1 key revoked, HTTP 401 invalid_api_key), so the port muxes LOCALLY: download both
  *     streams, remux into one MP4 via MediaExtractor + MediaMuxer (no
- *     server, no re-encoding, no upload). MixService below preserves the
- *     reversed wire protocol for when a newer mod build yields the rotated
- *     key; LocalMux is the live path.
+ *     server, no re-encoding, no upload). See LocalMux.
  *
  *  6. DOWNLOADER — Ezo4.yhNqDcnFVKtPAnsZdXH(url, ext): with the
  *     "download with browser" preference ON (mod default) fire ACTION_VIEW so
@@ -178,19 +164,6 @@ object DownloadHook {
     /** Mod DAT_010ca418 — the desktop watch URL the qualities fetcher GETs. */
     private const val WATCH_PREFIX = "https://www.facebook.com/watch/?v="
 
-    // ---- Mix service constants (mod: DAT_00fdc258 / DAT_00fdc1d8 / blob 00fdc218) ----
-    // SERVER ROTATION (verified 2026-08-31): the mod's v1.4.1 endpoint
-    // /facebook-mix/api.php now 404s; the service moved to /api.php (same
-    // NDJSON protocol + X-API-Key header) but the v1.4.1 key is revoked
-    // ("invalid_api_key", HTTP 401). The new key is published by the server
-    // ONLY as the encrypted "AMD1:" base64 blob on the domain root (4688
-    // bytes, AES-class entropy — decryptable by newer builds of the original mod,
-    // not by v1.4.1 which has no root-config fetch). Until a newer mod APK
-    // is reversed for the new key, mix requests will 401 — the port surfaces
-    // that reason verbatim instead of the old generic toast.
-    private const val MIX_ENDPOINT = "https://tonghopgaixinh.xyz/api.php"
-    private const val MIX_API_KEY = "456be4916618bd3ce3a45307634c9e94097a7c00c908d4f3a1f3e068b3430738"
-
     /** Download history lives in the FB process's own prefs (written by the
      *  module itself, so remote preferences — read-only — can't hold it). */
     private const val PREFS_NAME = "fbar_download"
@@ -201,31 +174,12 @@ object DownloadHook {
     private lateinit var appContext: Context
     private val main = Handler(Looper.getMainLooper())
 
-    // One executor per workload class: the card list enqueues a page fetch for
-    // EVERY card it shows (~15 sequential network round-trips on io), and a
-    // shared single thread starved the thumbnail decodes behind them — cards
-    // sat gray until every fetch finished. Thumbnails and downloads/mix get
-    // their own threads so they never queue behind the fetch storm.
+    // Downloads get their own thread so they never queue behind page fetches.
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
-    private val thumbIo: ExecutorService = Executors.newSingleThreadExecutor()
     private val dlIo: ExecutorService = Executors.newSingleThreadExecutor()
 
     /** One connection pool/dispatcher for every request; call sites derive per-use timeouts via newBuilder(). */
     private val baseHttp: okhttp3.OkHttpClient by lazy { okhttp3.OkHttpClient() }
-
-    /**
-     * Decoded card thumbnails, keyed by album-art URL or "frame:<videoId>".
-     * The mod extracts videoThumbnail once at capture time and persists it in
-     * VideoPlaylist.json, so its list always serves the image synchronously —
-     * no per-open fetch. The port decodes lazily but caches at hook level the
-     * same way: a bitmap decoded once keeps serving every later open of the
-     * list, instead of re-fetching per dialog like the previous per-adapter
-     * cache did.
-     */
-    private val thumbCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
-    private val thumbRequested = java.util.Collections.newSetFromMap(
-        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
-    )
 
     /** The hook handles (mod keeps one callback across all hooked methods). */
     private val hookHandles = ArrayList<XposedInterface.HookHandle>()
@@ -1438,7 +1392,7 @@ object DownloadHook {
 
     /**
      * The DASH audio URL passed to the mix dispatcher. The mod's exact
-     * derivation is not yet reversed (see docs/unported-hooks.md); FB's
+     * derivation is not yet reversed; FB's
      * GraphQLMedia dump exposes it under audio-named URL fields.
      */
     private fun extractAudioUrl(params: String, mediaDump: String): String? {
@@ -1706,255 +1660,6 @@ object DownloadHook {
         }.onFailure { L.w(TAG, "persist failed", it) }
     }
 
-    /**
-     * XVv4O94z1XoxDaljJoG6 port (libnc.so.c 1045784): the "Facebook Videos"
-     * watched-list — one card per captured video (thumbnail + title +
-     * link-count/max-quality summary); tapping a card opens the QUICK VIDEO
-     * DOWNLOAD dialog with that video's full link list.
-     */
-    private fun showVideoList(activity: Activity, videos: List<VideoData>) {
-        val adapter = VideoCardAdapter(activity, videos)
-        AlertDialog.Builder(activity)
-            .setTitle("Facebook Videos") // XVv4 title (libnc.so.c 1045784)
-            .setAdapter(adapter, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-        // Mod: while the list is on screen the E1s6 fetch is already running
-        // (EQRQ trigger), so tapping a card opens the dialog instantly. Each
-        // fetch that lands re-binds the list so the card's link count matches
-        // the dialog exactly.
-        videos.forEach { video ->
-            prefetchQualities(video) { main.post { adapter.notifyDataSetChanged() } }
-        }
-    }
-
-    /**
-     * The card's summary line: how many links the quick dialog will offer and
-     * the best resolution among them. Once the E1s6 prefetch has landed the
-     * count is EXACTLY quickItems() (fetched + captured, deduped) so the card
-     * can never disagree with the dialog; before it lands it is estimated
-     * from the capture alone (progressive ladder + playlist renditions +
-     * audio, URL-deduped).
-     */
-    private fun cardSummary(video: VideoData): String {
-        val fetched = fetchCache[video.videoId]
-        if (fetched != null) {
-            val items = quickItems(video, fetched)
-            val maxRes = items.maxOfOrNull { resolutionOf(it.label) } ?: 0
-            val best = when {
-                maxRes > 0 -> "${maxRes}p"
-                items.any { it.label == "HD video" } -> "HD"
-                items.isNotEmpty() -> "SD"
-                else -> "?"
-            }
-            return "${items.size} links • up to $best"
-        }
-        val urls = HashSet<String>()
-        video.qualities.forEach { urls.add(it.url) }
-        video.playlist?.videos?.forEach { urls.add(it.baseUrl) }
-        (video.playlist?.defaultAudioUrl ?: video.audioUrl)?.let { urls.add(it) }
-        val maxRes = video.playlist?.videos
-            ?.mapNotNull { r ->
-                r.qualityLabel.filter { it.isDigit() }.toIntOrNull()
-                    ?: r.height.toIntOrNull()
-            }?.maxOrNull()
-        val best = when {
-            maxRes != null -> "${maxRes}p"
-            video.qualities.any { it.label.contains("HD", true) } -> "HD"
-            video.qualities.isNotEmpty() -> "SD"
-            else -> "?"
-        }
-        return "${urls.size} links • up to $best"
-    }
-
-    /**
-     * One card per captured video (mod: vlMtnJ1KtZnsyQ9cbByv extends
-     * LinearLayout) — thumbnail + title + a link-count/max-quality summary.
-     * Tapping the card opens the QUICK VIDEO DOWNLOAD dialog with the full
-     * link list (user-directed: no SD/HD buttons on the card — the 576 dump
-     * usually carries a single progressive URL, so a card HD button can only
-     * fail; every quality lives in the dialog instead).
-     */
-    private class VideoCardAdapter(
-        private val activity: Activity,
-        private val videos: List<VideoData>,
-    ) : BaseAdapter() {
-
-        override fun getCount() = videos.size
-        override fun getItem(position: Int): Any = videos[position]
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        @SuppressLint("ViewHolder")
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val video = videos[position]
-            val density = parent.resources.displayMetrics.density
-            fun dp(v: Int) = (density * v).toInt()
-
-            val thumb = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(132), dp(74))
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = GradientDrawable().apply {
-                    setColor(0x22808080); cornerRadius = density * 8
-                }
-                clipToOutline = true
-            }
-            val title = TextView(activity).apply {
-                text = "Video ${video.videoId}"
-                textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            // Summary line: distinct captured links + the best resolution
-            // (playlist qualityLabel/height; HD/SD ladder hint fallback).
-            val summary = TextView(activity).apply {
-                text = cardSummary(video)
-                textSize = 12f
-            }
-            val textCol = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), 0, 0, 0)
-                addView(title)
-                addView(summary)
-            }
-            // Repost button (mod: the card's own button, handler
-            // YMipIyoBixtpR7utxfWU.T7PucPwlExzHkx17YkC) — opens the repost
-            // dialog instead of the download list.
-            val repostBtn = android.widget.Button(activity).apply {
-                text = "Repost"
-                textSize = 12f
-                setPadding(dp(12), dp(4), dp(12), dp(4))
-                minWidth = 0
-                minimumWidth = 0
-                setOnClickListener { runCatching { Repost.open(activity, video) } }
-            }
-            val row = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = GradientDrawable().apply {
-                    cornerRadius = density * 10
-                    setStroke(dp(1), 0x33808080)
-                }
-                addView(thumb)
-                // textCol takes the remaining width so the button stays put.
-                addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(repostBtn)
-                // Tap the card → the full link list (the "See more" dialog).
-                setOnClickListener { runCatching { openQuickDownload(activity, video) } }
-            }
-
-            // Thumbnail: the soundtrack's album art when the dump carries it
-            // (music_album_art_uri — the only image URL this GraphQL surface
-            // exposes); otherwise the video's first frame via
-            // MediaMetadataRetriever on playable_url. thumbnailImage is an
-            // empty Image shell on 576, so there is no poster URL to read.
-            //
-            // getView may re-fire for a position after the fetch was queued
-            // (this adapter builds a fresh ImageView each call), so the only
-            // reliable delivery is: cache the bitmap, then re-bind the list —
-            // the mod's list likewise reads its persisted videoThumbnail
-            // synchronously and never races the view.
-            val artUrl = video.thumbnailUrl
-            val key = artUrl ?: "frame:${video.videoId}"
-            thumbCache[key]?.let { thumb.setImageBitmap(it) }
-            if (!thumbCache.containsKey(key) && thumbRequested.add(key)) {
-                thumbIo.execute {
-                    val bmp = if (artUrl != null) fetchThumbnail(artUrl)
-                              else fetchFrame(video)
-                    L.i(TAG, "THUMB ${video.videoId}: " +
-                            (bmp?.let { "${it.width}x${it.height}" } ?: "unavailable"))
-                    if (bmp != null) {
-                        thumbCache[key] = bmp
-                        // Re-bind so whichever ImageView is on screen now —
-                        // possibly a newer one than this fetch started from —
-                        // picks the cached bitmap up in getView.
-                        main.post { notifyDataSetChanged() }
-                    }
-                }
-            }
-            return row
-        }
-
-        private fun fetchThumbnail(url: String): Bitmap? = runCatching {
-            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            // fbcdn 403s some default Dalvik UAs; send a browser one.
-            conn.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-            )
-            conn.inputStream.use { BitmapFactory.decodeStream(it) }
-        }.onFailure { L.w(TAG, "THUMB fetch error: ${it.message}") }.getOrNull()
-
-        /**
-         * Poster-frame fallback for videos whose dump carries no image URL
-         * (no music metadata → no music_album_art_uri): grab the first frame
-         * of any playable URL — the same role the mod's videoThumbnail served.
-         *
-         * Stories are the common miss: reels dumps carry playable_url (and
-         * usually album art), stories often expose neither, so the ladder
-         * widens from playable_url to every captured URL — a DASH video-only
-         * rendition still has frames. The request also sends the session
-         * cookie + browser UA: stories scontent URLs can 403 without them.
-         */
-        private fun fetchFrame(video: VideoData): Bitmap? = runCatching {
-            val json = runCatching { JSONObject(video.mediaDump) }.getOrNull()
-            val urls = ArrayList<String>()
-            for (key in QUALITY_KEYS) dumpValue(video.mediaDump, json, key)?.let { urls.add(it) }
-            for (q in video.qualities) urls.add(q.url)
-            for (r in video.playlist?.videos.orEmpty()) urls.add(r.baseUrl)
-            val url = urls.firstOrNull { it.startsWith("http") } ?: return null
-            // MediaMetadataRetriever has no headers overload — pull the head
-            // of the stream ourselves (cookie + UA + Range) into a cache file
-            // and read the frame from disk.
-            val tmp = File(activity.cacheDir, "thumb_${video.videoId}")
-            try {
-                downloadHead(url, tmp)
-                val retriever = android.media.MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(tmp.path)
-                    retriever.getFrameAtTime(
-                        0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    )
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            } finally {
-                tmp.delete()
-            }
-        }.onFailure { L.w(TAG, "THUMB frame error: ${it.message}") }.getOrNull()
-
-        /** First ~4MB of a video URL — enough for the poster frame. */
-        private fun downloadHead(url: String, out: File) {
-            val client = baseHttp.newBuilder()
-                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
-            val builder = okhttp3.Request.Builder().url(url)
-                .header("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                .header("Range", "bytes=0-${4 * 1024 * 1024 - 1}")
-            sessionCookie()?.let { builder.header("Cookie", it) }
-            client.newCall(builder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val input = resp.body?.byteStream() ?: error("empty body")
-                input.use {
-                    out.outputStream().use { os ->
-                        val buf = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (total < 4L * 1024 * 1024) {
-                            val n = it.read(buf)
-                            if (n < 0) break
-                            os.write(buf, 0, n)
-                            total += n
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // ------------------------------------------------- quick video download
     // Mod flow, fully reversed:
     //   card tap (GshsfL21ZSKG5nJgp93s @ 126093 — the card's action)
@@ -2060,26 +1765,6 @@ object DownloadHook {
 
     /** E1s6 results per videoId, so "See more" is instant on every later open. */
     private val fetchCache = java.util.concurrent.ConcurrentHashMap<String, FetchedQualities>()
-
-    /** The background fetch that runs while the list is on screen (mod: EQRQ). */
-    private fun prefetchQualities(data: VideoData, onDone: (() -> Unit)? = null) {
-        if (fetchCache.containsKey(data.videoId)) {
-            onDone?.invoke()
-            return
-        }
-        // Keep the cache bounded to the recent-videos ring.
-        if (fetchCache.size > 30) fetchCache.clear()
-        io.execute {
-            val fetched = runCatching { fetchQualities(data.postUrl) }
-                .onFailure { L.w(TAG, "qualities prefetch failed", it) }.getOrNull()
-            if (fetched != null) {
-                fetchCache[data.videoId] = fetched
-                L.i(TAG, "qualities prefetched for ${data.videoId}: " +
-                        "${fetched.extras.size} rendition(s)")
-                onDone?.invoke()
-            }
-        }
-    }
 
     /** The merged per-video FETCH log (same grep-able VIDEO <id> format). */
     private fun logFetchedLinks(videoId: String, items: List<Quality>, audioUrl: String?) {
@@ -2249,7 +1934,7 @@ object DownloadHook {
         }
         // Mod: IJWGvW3szti7foZ1dCqf choice dialog ("VIDEO HAS NO AUDIO").
         // "Mix audio" ran the remote mix service; the server rotated its API
-        // key on 2026-08-31 (v1.4.1 key revoked — see docs/blockers.md), so
+        // key on 2026-08-31 (v1.4.1 key revoked), so
         // the button now muxes locally (LocalMux below): download both
         // streams, remux into one MP4 on-device. No server, no re-encoding.
         AlertDialog.Builder(activity)
@@ -2369,278 +2054,14 @@ object DownloadHook {
         }
     }
 
-    // ------------------------------------------------------------ mix service
-
-    /**
-     * The mod's remote audio-mix client (mix onClick, libnc.so.c 152120 +
-     * hQCe5CvZPZA1OSQW4RuB + W6pSE9eyvwFGibhIwImI, 1184301–1031803).
-     *
-     * RETIRED 2026-08-31: the endpoint moved from /facebook-mix/api.php to
-     * /api.php AND the v1.4.1 key (MIX_API_KEY below) was revoked — the server
-     * answers {"error":"invalid_api_key"} HTTP 401. The new key ships only as
-     * an AMD1-encrypted blob on the domain root, readable by newer builds of the original mod
-     * builds. The "Mix audio" button now runs [LocalMux] (on-device remux)
-     * instead; this object is kept unreferenced as the wire-protocol record.
-     *
-     * POST {video_url: ZZy(url) — dl=1 appended, audio_url, music_volume:1,
-     * s:true} to the mix endpoint (see MIX_ENDPOINT — the server moved from
-     * /facebook-mix/api.php to /api.php on 2026-08-31) via MeiOkHttp's
-     * postJsonStream: Referer = endpoint dir, Chrome 97 mobile UA,
-     * Accept "application/x-ndjson, application/json", X-API-Key,
-     * Content-Type "application/json;charset=UTF-8", timeouts 60s/10min/60s.
-     * Line protocol: trimmed non-empty lines; "data:" prefix stripped
-     * (substring(5)); ":"-prefixed lines are heartbeats; every other line is
-     * parsed as raw NDJSON (e=accepted/s/progress/complete). Stream ending
-     * without a complete event → media.mix.response.incomplete.
-     */
-    private object MixService {
-
-        private const val TAG = "FBAR.Download.Mix"
-
-        fun start(activity: Activity, videoUrl: String, audioUrl: String) {
-            // Progress dialog — mod: media.mix.progress.* (title "Mixing audio",
-            // connecting message, horizontal ProgressBar max 100, "Run in
-            // background" positive button, cancelable, not canceled on outside
-            // touch).
-            val dp = activity.resources.displayMetrics.density
-            val pad = (dp * 12).toInt()
-            val title = TextView(activity).apply {
-                text = "Connecting to the server…"
-                textSize = 16f
-            }
-            val message = TextView(activity).apply {
-                text = "The server is processing the video and audio. This may take a while, " +
-                    "so please keep your network connection active."
-                textSize = 14f
-            }
-            val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                isIndeterminate = true
-            }
-            val layout = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(pad, pad, pad, pad)
-                addView(title)
-                addView(message)
-                addView(progress, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            }
-            val dialog = AlertDialog.Builder(activity)
-                .setTitle("MIXING AUDIO")
-                .setView(layout)
-                .setPositiveButton("Run in background") { d, _ -> d.dismiss() }
-                .setCancelable(true)
-                .create()
-            dialog.setCanceledOnTouchOutside(false)
-            dialog.show()
-
-            dlIo.execute { run(activity, dialog, title, message, progress, videoUrl, audioUrl) }
-        }
-
-        private fun run(
-            activity: Activity,
-            dialog: AlertDialog,
-            title: TextView,
-            message: TextView,
-            progress: ProgressBar,
-            videoUrl: String,
-            audioUrl: String,
-        ) {
-            runCatching {
-                // Mod mix onClick (152120): the video URL is run through ZZy
-                // (the dl=1 appender) before being sent.
-                val videoWithDl = if (videoUrl.contains("dl=1")) videoUrl
-                else videoUrl + (if (videoUrl.contains("?")) "&dl=1" else "?dl=1")
-                val body = JSONObject()
-                    .put("video_url", videoWithDl)
-                    .put("audio_url", audioUrl)
-                    .put("music_volume", 1)
-                    .put("s", true)
-                    .toString()
-                L.i(TAG, "mix request: video=${videoWithDl.take(120)} " +
-                        "audio=${audioUrl.take(120)}")
-
-                // MeiOkHttp.postJsonStream client: 60s connect / 10min read /
-                // 60s write.
-                val client = baseHttp.newBuilder()
-                    .connectTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(600, java.util.concurrent.TimeUnit.SECONDS)
-                    .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
-                val request = okhttp3.Request.Builder()
-                    .url(MIX_ENDPOINT)
-                    .header("Referer", MIX_ENDPOINT.substring(
-                        0, MIX_ENDPOINT.lastIndexOf('/') + 1))
-                    .header("User-Agent",
-                        "Mozilla/5.0 (Linux; Android 12; K) " +
-                            "AppleWebKit/537.36 (KHTML, like Gecko) " +
-                            "Chrome/97.0.0.0 Mobile Safari/537.36")
-                    .header("Accept", "application/x-ndjson, application/json")
-                    .header("X-API-Key", MIX_API_KEY)
-                    .post(body.toRequestBody("application/json;charset=UTF-8".toMediaType()))
-                    .build()
-
-                var completed = false
-                client.newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        // Surface the server's own error (e.g. {"error":
-                        // "invalid_api_key"}) instead of a bare HTTP code.
-                        val errBody = runCatching {
-                            resp.body?.string()?.take(200) ?: ""
-                        }.getOrDefault("")
-                        throw IllegalStateException(
-                            "HTTP ${resp.code}${if (errBody.isNotBlank()) ": $errBody" else ""}")
-                    }
-                    val source = resp.body?.source() ?: throw IllegalStateException("empty body")
-                    val ok = resp.header("Content-Type") ?: ""
-                    L.i(TAG, "mix stream opened: $ok")
-
-                    // MeiOkHttp line protocol: trimmed non-empty lines; the
-                    // handler strips a "data:" prefix and skips ":"
-                    // heartbeats; ANY other line is parsed as NDJSON too.
-                    while (true) {
-                        val line = source.readUtf8Line()?.trim() ?: break
-                        if (line.isEmpty()) continue
-                        val frame = when {
-                            line.startsWith("data:") -> line.substring(5)
-                            line.startsWith(":") -> continue  // heartbeat
-                            else -> line
-                        }
-                        if (frame.isBlank()) continue
-                        val json = runCatching { JSONObject(frame) }.getOrNull() ?: continue
-                        L.i(TAG, "mix event: ${frame.take(160)}")
-                        if (handle(activity, dialog, title, message, progress, json)) {
-                            completed = true
-                            break
-                        }
-                    }
-                }
-                if (!completed) {
-                    // media.mix.response.incomplete
-                    main.post {
-                        runCatching { dialog.dismiss() }
-                        Toast.makeText(activity,
-                            "The stream ended before the server returned a completion result.",
-                            Toast.LENGTH_LONG).show()
-                    }
-                }
-            }.onFailure { t ->
-                L.e(TAG, "mix request failed", t)
-                main.post {
-                    runCatching { dialog.dismiss() }
-                    Toast.makeText(activity,
-                        "The server could not mix the video and audio.\n(${t.message?.take(120) ?: "unknown error"})",
-                        Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-
-        /** hQCe5CvZPZA1OSQW4RuB.onStreamData event dispatch; true = terminal. */
-        private fun handle(
-            activity: Activity,
-            dialog: AlertDialog,
-            title: TextView,
-            message: TextView,
-            progress: ProgressBar,
-            json: JSONObject,
-        ): Boolean {
-            when (json.optString("e")) {
-                "accepted" -> {
-                    val job = json.optString("j")
-                    main.post {
-                        title.text = if (job.isNotBlank()) "Request accepted • Job ID: $job" else "Request accepted."
-                    }
-                }
-                "s" -> {
-                    // mod: media.mix.stage.<phase>
-                    val phase = json.optString("p")
-                    val text = when (phase) {
-                        "downloading_video" -> "Downloading video…"
-                        "downloading_audio" -> "Downloading audio…"
-                        "probing_media" -> "Analyzing media…"
-                        "merging" -> "Merging video and audio…"
-                        else -> "Processing media…"
-                    }
-                    main.post { title.text = text }
-                }
-                "progress" -> {
-                    val pct = json.optInt("percent").coerceIn(0, 100)
-                    val processed = json.optDouble("processed_seconds", Double.NaN)
-                    val total = json.optDouble("total_seconds", Double.NaN)
-                    main.post {
-                        progress.isIndeterminate = false
-                        progress.progress = pct
-                        message.text = if (!processed.isNaN() && !total.isNaN()) {
-                            "Mixing audio… $pct% (${processed.toInt()} / ${total.toInt()} seconds)"
-                        } else {
-                            "Mixing audio… $pct%"
-                        }
-                    }
-                }
-                "complete" -> {
-                    val ok = json.optBoolean("ok")
-                    val videoUrl = json.optString("video_url")
-                    val jobId = json.optString("j")
-                    val expires = json.optLong("expires_in_seconds", 0)
-                    main.post {
-                        runCatching { dialog.dismiss() }
-                        if (ok && videoUrl.isNotBlank()) {
-                            showSuccess(activity, videoUrl, jobId, expires)
-                        } else {
-                            Toast.makeText(activity,
-                                "The server could not mix the video and audio.",
-                                Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    return true
-                }
-                // error events land here with an error message field
-                else -> {
-                    val err = json.optString("error", json.optString("message"))
-                    if (err.isNotBlank()) {
-                        L.w(TAG, "mix error event: $err")
-                        main.post {
-                            runCatching { dialog.dismiss() }
-                            Toast.makeText(activity, err, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
-            return false
-        }
-
-        /** Ezo4.zN38a9JuKWA3qMpRIVA port: success dialog with Download/Close. */
-        private fun showSuccess(activity: Activity, url: String, jobId: String, expiresSec: Long) {
-            val message = buildString {
-                append("The video and audio were mixed successfully.\n")
-                if (expiresSec > 0) {
-                    val mins = expiresSec / 60
-                    append("The download link remains valid for ")
-                    append(if (mins >= 60) "${mins / 60} hours ${mins % 60} minutes" else "$mins minutes")
-                    append(".")
-                } else if (jobId.isNotBlank()) {
-                    append("Job ID: $jobId")
-                }
-            }
-            AlertDialog.Builder(activity)
-                .setTitle("AUDIO MIXED SUCCESSFULLY")
-                .setMessage(message)
-                .setPositiveButton("Download") { _, _ -> startDownload(activity, url, "mp4") }
-                .setNegativeButton("Close", null)
-                .show()
-        }
-    }
-
     // ------------------------------------------------------------- local mux
     //
     // Replacement for the remote mix service: the v1.4.1 API key was revoked
-    // server-side (HTTP 401 invalid_api_key — see docs/blockers.md), so
+    // server-side (HTTP 401 invalid_api_key), so
     // "Mix audio" now muxes ON-DEVICE: download the DASH video-only rendition
     // and the AAC audio track, then remux both into one MP4 with the Android
     // framework (MediaExtractor + MediaMuxer, sample copy — no re-encoding,
-    // no upload, no API key). MixService above is kept unreferenced as the
-    // record of the mod's wire protocol, revivable if a newer builds of the original mod
-    // build ever yields the rotated key.
+    // no upload, no API key).
 
     private object LocalMux {
 

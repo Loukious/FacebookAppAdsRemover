@@ -256,26 +256,6 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 - Read them with `adb logcat -s FacebookAppAdsRemover FBAR.Discovery`; every hook has its own `FBAR.*` tag.
 - Captured media URLs are logged only in debug builds, and Clean URL never logs the links it rewrites. Everything else is **not** gated behind `BuildConfig.DEBUG`: release builds are as loud as debug ones. Gating it is an open item.
 
-## About `feedCsr=0`
-
-The startup line:
-
-```text
-DexKit groups: ... feedCsr=0 ...
-```
-
-is normal in the current implementation.
-
-That number is only the result of the initial batch string-group search. Feed CSR hooks are also resolved by later structural and fallback matchers, so `feedCsr=0` does not mean feed CSR filtering is disabled.
-
-The line that actually matters is:
-
-```text
-Resolved feed CSR filters=...
-```
-
-If that later line contains resolved classes, the CSR filtering path is active even when the earlier batch count is zero.
-
 ## Build
 
 - Android app module: `app`

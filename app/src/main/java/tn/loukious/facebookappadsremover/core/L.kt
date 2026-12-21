@@ -2,7 +2,6 @@ package tn.loukious.facebookappadsremover.core
 
 import android.util.Log
 import tn.loukious.facebookappadsremover.ModuleMain
-import io.github.libxposed.api.XposedModule
 
 /**
  * Dual logging: logcat (readable via `adb logcat -s FacebookAppAdsRemover FBAR.Discovery`)

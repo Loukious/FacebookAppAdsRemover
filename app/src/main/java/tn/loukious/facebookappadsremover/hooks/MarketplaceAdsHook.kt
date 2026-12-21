@@ -1,7 +1,6 @@
 package tn.loukious.facebookappadsremover.hooks
 
 import android.content.Context
-import tn.loukious.facebookappadsremover.BuildConfig
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.MethodCache
 import tn.loukious.facebookappadsremover.core.Settings
@@ -54,16 +53,6 @@ import java.util.concurrent.ConcurrentHashMap
 object MarketplaceAdsHook {
 
     private const val TAG = "FBAR.Marketplace"
-
-    /**
-     * Cache for the discovery results (the old "fbar_marketplace_net_cache"
-     * properties file's successor — now covering the renderables and the
-     * response emitters too, which the old code re-scanned every launch).
-     */
-    private const val CACHE_PREFS = "fbar_marketplace_cache"
-    private const val KEY_HOST_VERSION = "version"
-    private const val KEY_MODULE_VERSION = "moduleVersion"
-    private const val KEY_CLASSES = "classes"
 
     /** MethodCache class-map key when persisting through the shared cache. */
     const val CACHE_KEY = "marketplace.classes"
@@ -350,39 +339,6 @@ object MarketplaceAdsHook {
     }
 
     // ------------------------------------------------------------------
-    // Cache persistence (own prefs file, host+module version keyed)
-    // ------------------------------------------------------------------
-
-    /**
-     * Persists the discovered class list (old saveMarketplaceNetGuardCache).
-     * Invalidate on host update (names are per-build obfuscated) or module
-     * update (hook logic may change).
-     */
-    fun saveCache(context: Context, names: List<String>) {
-        if (names.isEmpty()) return
-        runCatching {
-            context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
-                .putInt(KEY_HOST_VERSION, hostVersionCode(context))
-                .putString(KEY_MODULE_VERSION, moduleVersionKey())
-                .putStringSet(KEY_CLASSES, names.toSet())
-                .apply()
-            L.i(TAG, "cache saved: ${names.size} class(es)")
-        }.onFailure { L.w(TAG, "cache save failed", it) }
-    }
-
-    /**
-     * Reads the cache back, or null when absent/stale (old
-     * installMarketplaceNetGuardFromCache's validation half — the caller
-     * decides what to do with the names).
-     */
-    fun loadCache(context: Context): Set<String>? = runCatching {
-        val prefs = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-        if (prefs.getInt(KEY_HOST_VERSION, -1) != hostVersionCode(context)) return null
-        if (prefs.getString(KEY_MODULE_VERSION, "") != moduleVersionKey()) return null
-        prefs.getStringSet(KEY_CLASSES, emptySet())?.takeIf { it.isNotEmpty() }
-    }.getOrNull()
-
-    // ------------------------------------------------------------------
     // ModuleMain wiring (shared MethodCache class-map channel)
     // ------------------------------------------------------------------
 
@@ -425,15 +381,6 @@ object MarketplaceAdsHook {
             .onFailure { L.e(TAG, "installation failed", it) }
             .getOrDefault(emptyList())
             .takeIf { it.isNotEmpty() }?.joinToString(",") ?: "absent"
-
-    private fun hostVersionCode(context: Context): Int = runCatching {
-        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-        if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt()
-        else @Suppress("DEPRECATION") pi.versionCode
-    }.getOrDefault(-1)
-
-    /** The old feedGuardCacheModuleKey format. */
-    private fun moduleVersionKey(): String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
     // ------------------------------------------------------------------
     // Hookers
