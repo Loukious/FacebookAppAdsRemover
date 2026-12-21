@@ -450,15 +450,6 @@ object NewsfeedFilterHook {
             return false
         }
 
-        private fun inheritsFrom(instance: Any, className: String): Boolean {
-            var cls: Class<*>? = instance.javaClass
-            while (cls != null) {
-                if (cls.name == className) return true
-                cls = cls.superclass
-            }
-            return false
-        }
-
         private fun containsAiDisclosure(root: View, scan: UiScan = UiScan()): Boolean {
             val stack = ArrayDeque<View>()
             stack.add(root)

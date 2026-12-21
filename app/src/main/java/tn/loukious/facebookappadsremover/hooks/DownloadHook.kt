@@ -1141,20 +1141,10 @@ object DownloadHook {
         // The MPD's first audio representation is the mod's defaultAudioUrl —
         // the mix source for every DASH video-only quality.
         val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl("", mediaDump)
-        val data = VideoData(
-            videoId = videoId,
-            mediaDump = mediaDump,
-            qualities = qualities,
-            audioUrl = audioUrl,
-            postUrl = WATCH_PREFIX + videoId,
-            thumbnailUrl = extractThumbnail(mediaDump),
-            playlist = playlist,
-        )
-        registerCapture(data)
-
         // Mod store writes (AllData.txt header mirrors the mod's
         // RichVideoPlayerParams text: "VideoId: <id>, GraphQLMedia=<dump>").
-        io.execute { persist(videoId, "$VIDEO_ID_MARKER$videoId, GraphQLMedia=$mediaDump", mediaDump, data) }
+        val data = storeCapture(
+            videoId, "$VIDEO_ID_MARKER$videoId, GraphQLMedia=$mediaDump", mediaDump, qualities, audioUrl, playlist)
         L.i(TAG, "captured video $videoId via media-setup " +
                 "(${qualities.size} qualities, audio=${audioUrl != null}, " +
                 "thumb=${data.thumbnailUrl != null}, " +
@@ -1271,6 +1261,21 @@ object DownloadHook {
 
         // The MPD's first audio representation is the mod's defaultAudioUrl.
         val audioUrl = playlist?.defaultAudioUrl ?: extractAudioUrl(params, mediaDump)
+        val data = storeCapture(videoId, params, mediaDump, qualities, audioUrl, playlist)
+        L.i(TAG, "captured video $videoId (${qualities.size} qualities, " +
+                "audio=${audioUrl != null}, thumb=${data.thumbnailUrl != null})")
+        logVideoLinks(data)
+    }
+
+    /** Registers a captured video and writes the mod's stores on a worker. */
+    private fun storeCapture(
+        videoId: String,
+        params: String,
+        mediaDump: String,
+        qualities: List<Quality>,
+        audioUrl: String?,
+        playlist: PlaylistData?,
+    ): VideoData {
         val data = VideoData(
             videoId = videoId,
             mediaDump = mediaDump,
@@ -1281,12 +1286,8 @@ object DownloadHook {
             playlist = playlist,
         )
         registerCapture(data)
-
-        // Mod writes AllData.txt + the per-video JSON store on a worker.
         io.execute { persist(videoId, params, mediaDump, data) }
-        L.i(TAG, "captured video $videoId (${qualities.size} qualities, " +
-                "audio=${audioUrl != null}, thumb=${data.thumbnailUrl != null})")
-        logVideoLinks(data)
+        return data
     }
 
     /**

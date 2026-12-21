@@ -1,6 +1,5 @@
 package tn.loukious.facebookappadsremover.hooks
 
-import tn.loukious.facebookappadsremover.core.Discovery
 import tn.loukious.facebookappadsremover.core.HookTarget
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
@@ -55,6 +54,7 @@ import java.lang.reflect.Method
 object AutoRefreshHook {
 
     private const val TAG = "FBAR.Refresh"
+    private const val LABEL = "refresh blocker"
 
     /** Cache key — combined methods map; the class map doubles as sentinel. */
     const val CACHE_KEY = "feed.autoRefreshBlock"
@@ -100,54 +100,16 @@ object AutoRefreshHook {
         },
     )
 
-    /**
-     * DexKit path: discover and hook all four blocker sites.
-     *
-     * @return the hooked methods for the discovery cache, or null if none.
-     */
-    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? {
-        val reports = try {
-            Discovery().discover(bridge, classLoader, targets)
-        } catch (t: Throwable) {
-            L.w(TAG, "DexKit query failed for auto-refresh blockers", t)
-            return null
-        }
-        val methods = ArrayList<Method>()
-        for (report in reports) {
-            if (report.status != Discovery.Status.FOUND) {
-                L.w(TAG, "${report.status} auto-refresh site: ${report.key}")
-                continue
-            }
-            methods.addAll(hookSite(module, report.methods))
-        }
-        return if (methods.isEmpty()) null else methods
-    }
+    /** DexKit path. @return the hooked methods for the discovery cache, or null if none. */
+    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? =
+        hook(module, MethodHooks.discover(bridge, classLoader, TAG, LABEL, targets))
 
-    /** Cache-hit path: hook the previously discovered sites directly. */
-    fun installCached(module: XposedInterface, methods: List<Method>): Boolean {
-        if (methods.isEmpty()) return false
-        return hookSite(module, methods).isNotEmpty()
-    }
+    /** Cache-hit path: hook the previously discovered methods directly. */
+    fun installCached(module: XposedInterface, methods: List<Method>): Boolean =
+        hook(module, methods) != null
 
-    private fun hookSite(module: XposedInterface, methods: List<Method>): List<Method> {
-        val hooked = ArrayList<Method>(methods.size)
-        for (m in methods) {
-            // R8 can centralize the anchor literal into a dispatch table —
-            // same guard as AdFilterHook/DarkModeHook.
-            if (AdFilterHook.isStringDispatchTable(m)) {
-                L.w(TAG, "skipping string-table method: ${m.declaringClass.name}.${m.name}")
-                continue
-            }
-            try {
-                module.hook(m).intercept(BlockHook)
-                hooked.add(m)
-                L.i(TAG, "hooked refresh blocker: ${m.declaringClass.name}.${m.name}/${m.parameterCount} (mod log: 'BLOCK ')")
-            } catch (t: Throwable) {
-                L.w(TAG, "hook failed on ${m.declaringClass.name}.${m.name}", t)
-            }
-        }
-        return hooked
-    }
+    private fun hook(module: XposedInterface, methods: List<Method>): List<Method>? =
+        MethodHooks.hookAll(module, TAG, LABEL, methods, BlockHook)
 
     /**
      * All four blockers: while the toggle is on, log the site (with the

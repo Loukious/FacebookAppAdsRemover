@@ -1,7 +1,6 @@
 package tn.loukious.facebookappadsremover.hooks
 
 import android.content.Context
-import android.os.Build
 import tn.loukious.facebookappadsremover.BuildConfig
 import tn.loukious.facebookappadsremover.core.AdTargets
 import tn.loukious.facebookappadsremover.core.AdSurface
@@ -9,6 +8,7 @@ import tn.loukious.facebookappadsremover.core.AdSurfacePolicy
 import tn.loukious.facebookappadsremover.core.BannerClassCacheEntry
 import tn.loukious.facebookappadsremover.core.HookAction
 import tn.loukious.facebookappadsremover.core.HookTarget
+import tn.loukious.facebookappadsremover.core.HostVersion
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
 import io.github.libxposed.api.XposedInterface
@@ -96,18 +96,6 @@ object AdFilterHook {
     /** Name-only form — scan results are filtered before the classes load. */
     private fun isLoaderInfra(name: String): Boolean =
         LOADER_INFRA_PREFIXES.any { name.startsWith(it) }
-
-    /**
-     * Host (Facebook) versionCode — the identity of the build whose obfuscated
-     * member names the banner cache holds. Deliberately the same key and the
-     * same -1 sentinel as MethodCache, so the banner cache and the discovery
-     * cache invalidate on the same Facebook update.
-     */
-    private fun hostVersionCode(context: Context): Int = runCatching {
-        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt()
-        else @Suppress("DEPRECATION") pi.versionCode
-    }.getOrDefault(-1)
 
     /** The Facebook app classloader — module code can't see secondary-dex classes otherwise. */
     @Volatile
@@ -223,7 +211,7 @@ object AdFilterHook {
     fun installBannerScan(module: XposedInterface, bridge: DexKitBridge?, classLoader: ClassLoader, context: Context) {
         val cache = context.getSharedPreferences(BANNER_CACHE_NAME, Context.MODE_PRIVATE)
         val cached: Set<String> = cache.getStringSet(KEY_BANNER_CLASSES, emptySet()).orEmpty()
-        val hostVersion = hostVersionCode(context)
+        val hostVersion = HostVersion.code(context)
         val moduleVersion = BuildConfig.VERSION_CODE
         val fresh = hostVersion > 0 && cached.isNotEmpty() &&
             cache.getInt(KEY_BANNER_HOST_VERSION, -1) == hostVersion &&

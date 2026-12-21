@@ -54,9 +54,6 @@ object CleanUrlHook {
 
     private const val TAG = "FBAR.CleanUrl"
 
-    /** Toggle key (mod pref: app.telegram.bemai3012_swFbclid). */
-    const val KEY = "links.cleanUrl"
-
     /** Mod's unwrap pattern (DAT_00fe0ed8): everything up to the encoded
      *  param boundary that precedes fbclid, group 1 = the real destination. */
     private val LPHP_PATTERN =
@@ -103,7 +100,7 @@ object CleanUrlHook {
     }
 
     private fun unwrap(chain: XposedInterface.Chain) {
-        if (!Settings.getBoolean(KEY, false)) return
+        if (!Settings.getBoolean(Settings.LINKS_CLEAN_URL, false)) return
         val intent = chain.args.getOrNull(0) as? Intent ?: return
         val url = intent.dataString ?: return
         // Mod gate: url.contains("fbclid") (DAT_00fe0e98) — redundant with

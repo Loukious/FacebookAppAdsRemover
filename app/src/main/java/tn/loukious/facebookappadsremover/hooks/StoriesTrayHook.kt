@@ -1,6 +1,5 @@
 package tn.loukious.facebookappadsremover.hooks
 
-import tn.loukious.facebookappadsremover.core.Discovery
 import tn.loukious.facebookappadsremover.core.HookTarget
 import tn.loukious.facebookappadsremover.core.L
 import tn.loukious.facebookappadsremover.core.Settings
@@ -39,6 +38,7 @@ import java.lang.reflect.Method
 object StoriesTrayHook {
 
     private const val TAG = "FBAR.Tray"
+    private const val LABEL = "stories tray site"
 
     /** Cache key — methods map; the class map doubles as sentinel. */
     const val CACHE_KEY = "stories.hideTray"
@@ -52,54 +52,16 @@ object StoriesTrayHook {
         },
     )
 
-    /**
-     * DexKit path: discover and hook the tray-adapter site.
-     *
-     * @return the hooked methods for the discovery cache, or null if not found.
-     */
-    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? {
-        val reports = try {
-            Discovery().discover(bridge, classLoader, targets)
-        } catch (t: Throwable) {
-            L.w(TAG, "DexKit query failed for stories tray", t)
-            return null
-        }
-        val methods = ArrayList<Method>()
-        for (report in reports) {
-            if (report.status != Discovery.Status.FOUND) {
-                L.w(TAG, "${report.status} stories tray site: ${report.key}")
-                continue
-            }
-            methods.addAll(hookSite(module, report.methods))
-        }
-        return if (methods.isEmpty()) null else methods
-    }
+    /** DexKit path. @return the hooked methods for the discovery cache, or null if none. */
+    fun install(module: XposedInterface, bridge: DexKitBridge, classLoader: ClassLoader): List<Method>? =
+        hook(module, MethodHooks.discover(bridge, classLoader, TAG, LABEL, targets))
 
-    /** Cache-hit path: hook the previously discovered site directly. */
-    fun installCached(module: XposedInterface, methods: List<Method>): Boolean {
-        if (methods.isEmpty()) return false
-        return hookSite(module, methods).isNotEmpty()
-    }
+    /** Cache-hit path: hook the previously discovered methods directly. */
+    fun installCached(module: XposedInterface, methods: List<Method>): Boolean =
+        hook(module, methods) != null
 
-    private fun hookSite(module: XposedInterface, methods: List<Method>): List<Method> {
-        val hooked = ArrayList<Method>(methods.size)
-        for (m in methods) {
-            // R8 can centralize the anchor literal into a dispatch table —
-            // same guard as AdFilterHook/DarkModeHook/AutoRefreshHook.
-            if (AdFilterHook.isStringDispatchTable(m)) {
-                L.w(TAG, "skipping string-table method: ${m.declaringClass.name}.${m.name}")
-                continue
-            }
-            try {
-                module.hook(m).intercept(HideHook)
-                hooked.add(m)
-                L.i(TAG, "hooked stories tray site: ${m.declaringClass.name}.${m.name}/${m.parameterCount} (mod log: 'Stories tray gate/adapter hooked')")
-            } catch (t: Throwable) {
-                L.w(TAG, "hook failed on ${m.declaringClass.name}.${m.name}", t)
-            }
-        }
-        return hooked
-    }
+    private fun hook(module: XposedInterface, methods: List<Method>): List<Method>? =
+        MethodHooks.hookAll(module, TAG, LABEL, methods, HideHook)
 
     /**
      * While the toggle is on, skip addStoriesAdapter entirely — the tray
