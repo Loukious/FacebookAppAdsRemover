@@ -73,4 +73,64 @@ class NavigationTabPolicyTest {
         assertFalse(NavigationTabPolicy.hide(NavigationTabPolicy.Destination.HOME, true, true, true))
         assertTrue(NavigationTabPolicy.hide(NavigationTabPolicy.Destination.GAMES, false, false, true))
     }
+
+    @Test fun swipeSkipsSingleAndConsecutiveHiddenTabsInBothDirections() {
+        val destinations: List<NavigationTabPolicy.Destination?> = listOf(
+            null, // Home
+            NavigationTabPolicy.Destination.REELS,
+            NavigationTabPolicy.Destination.MARKETPLACE,
+            NavigationTabPolicy.Destination.GAMES,
+            null, // Notifications
+            null, // Menu
+        )
+        // Only Reels hidden: Home (0) -> Reels (1) skips to Marketplace (2), and reverse
+        assertEquals(2, NavigationTabPolicy.resolveSwipeTarget(0, 1, destinations, true, false, false))
+        assertEquals(0, NavigationTabPolicy.resolveSwipeTarget(2, 1, destinations, true, false, false))
+
+        // All three hidden: Home (0) -> 1 skips straight to Notifications (4), and reverse
+        assertEquals(4, NavigationTabPolicy.resolveSwipeTarget(0, 1, destinations, true, true, true))
+        assertEquals(0, NavigationTabPolicy.resolveSwipeTarget(4, 3, destinations, true, true, true))
+
+        // Visible tab stays unchanged
+        assertEquals(5, NavigationTabPolicy.resolveSwipeTarget(4, 5, destinations, true, true, true))
+        assertEquals(4, NavigationTabPolicy.resolveSwipeTarget(5, 4, destinations, true, true, true))
+    }
+
+    @Test fun swipeBouncesBackWhenNoVisibleTabRemainsInDirection() {
+        val destinations: List<NavigationTabPolicy.Destination?> = listOf(
+            NavigationTabPolicy.Destination.HOME,
+            NavigationTabPolicy.Destination.NOTIFICATIONS,
+            NavigationTabPolicy.Destination.MENU,
+            NavigationTabPolicy.Destination.GAMES,
+        )
+        assertEquals(2, NavigationTabPolicy.resolveSwipeTarget(2, 3, destinations, false, false, true))
+    }
+
+    @Test fun swipeFromHiddenTabOpenedViaMenuAndCancelledSwipe() {
+        val destinations: List<NavigationTabPolicy.Destination?> = listOf(
+            NavigationTabPolicy.Destination.HOME,
+            NavigationTabPolicy.Destination.REELS,
+            NavigationTabPolicy.Destination.MARKETPLACE,
+            NavigationTabPolicy.Destination.NOTIFICATIONS,
+        )
+        // Cancelled drag while on Reels stays on Reels
+        assertEquals(1, NavigationTabPolicy.resolveSwipeTarget(1, 1, destinations, true, true, false))
+        // Swiping forward from Reels skips Marketplace and lands on Notifications
+        assertEquals(3, NavigationTabPolicy.resolveSwipeTarget(1, 2, destinations, true, true, false))
+        // Swiping backward from Reels lands on Home
+        assertEquals(0, NavigationTabPolicy.resolveSwipeTarget(1, 0, destinations, true, true, false))
+    }
+
+    @Test fun swipeWorksOnRtlReversedPageOrder() {
+        // RTL NavigationConfig reverses tabs: Menu(0), Notifications(1), Marketplace(2), Reels(3), Home(4)
+        val rtl: List<NavigationTabPolicy.Destination?> = listOf(
+            null,
+            null,
+            NavigationTabPolicy.Destination.MARKETPLACE,
+            NavigationTabPolicy.Destination.REELS,
+            null,
+        )
+        assertEquals(1, NavigationTabPolicy.resolveSwipeTarget(4, 3, rtl, true, true, false))
+        assertEquals(4, NavigationTabPolicy.resolveSwipeTarget(1, 2, rtl, true, true, false))
+    }
 }

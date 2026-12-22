@@ -73,4 +73,36 @@ internal object NavigationTabPolicy {
             Destination.GAMES -> games
             else -> false
         }
+
+    /**
+     * Redirects a horizontal swipe landing on a hidden tab to the nearest visible
+     * tab in the swipe direction, or snaps back to [currentPage] if no visible tab
+     * exists in that direction.
+     */
+    fun resolveSwipeTarget(
+        currentPage: Int,
+        requestedPage: Int,
+        destinations: List<Destination?>,
+        hideReels: Boolean,
+        hideMarketplace: Boolean,
+        hideGames: Boolean,
+    ): Int {
+        if (destinations.isEmpty()) return requestedPage
+        if (requestedPage !in destinations.indices) return requestedPage
+        if (requestedPage == currentPage) return requestedPage
+        val requested = destinations[requestedPage]
+        if (requested == null || !hide(requested, hideReels, hideMarketplace, hideGames)) {
+            return requestedPage
+        }
+        val step = if (requestedPage > currentPage) 1 else -1
+        var candidate = requestedPage + step
+        while (candidate in destinations.indices) {
+            val dest = destinations[candidate]
+            if (dest == null || !hide(dest, hideReels, hideMarketplace, hideGames)) {
+                return candidate
+            }
+            candidate += step
+        }
+        return currentPage.coerceIn(destinations.indices)
+    }
 }
