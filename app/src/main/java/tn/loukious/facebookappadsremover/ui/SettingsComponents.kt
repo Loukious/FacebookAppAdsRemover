@@ -450,6 +450,10 @@ fun FacebookVersionCard(version: InstalledFacebookVersion, onClick: () -> Unit) 
         FacebookVersionStatus.NOT_INSTALLED -> "Facebook not installed"
         else -> version.versionName?.let { "Facebook $it" } ?: "Facebook version unknown"
     }
+    val packageNote = version.packageName.takeIf {
+        version.status != FacebookVersionStatus.NOT_INSTALLED && it != FacebookVersions.FACEBOOK_PACKAGE
+    }
+    val displaySummary = if (packageNote != null) "$packageNote · $summary" else summary
     RowGroup(
         listOf { shape ->
             RowSurface(shape, Modifier.clickable(onClick = onClick)) {
@@ -484,7 +488,7 @@ fun FacebookVersionCard(version: InstalledFacebookVersion, onClick: () -> Unit) 
                             }
                         }
                         Text(
-                            summary,
+                            displaySummary,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

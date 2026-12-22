@@ -24,6 +24,7 @@ import tn.loukious.facebookappadsremover.hooks.ExternalBrowserHook
 import tn.loukious.facebookappadsremover.hooks.ContextualDownloadHook
 import tn.loukious.facebookappadsremover.hooks.DownloadHook
 import tn.loukious.facebookappadsremover.hooks.DarkModeHook
+import tn.loukious.facebookappadsremover.hooks.EmbeddedSettings
 import tn.loukious.facebookappadsremover.hooks.FeedFilterDiagnostics
 import tn.loukious.facebookappadsremover.hooks.FeedGuardHook
 import tn.loukious.facebookappadsremover.hooks.GameAdsHook
@@ -107,7 +108,8 @@ class ModuleMain : XposedModule() {
     }
 
     private var processName: String? = null
-    private val isMainProcess get() = processName == FACEBOOK_PACKAGE
+    private var hostPackageName: String = FACEBOOK_PACKAGE
+    private val isMainProcess get() = processName == hostPackageName
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         L.module = this
@@ -121,28 +123,31 @@ class ModuleMain : XposedModule() {
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage) return
-        if (param.packageName != FACEBOOK_PACKAGE) return
-        if (ProcessFilter.isSkipped(processName)) {
+        // Accept both official com.facebook.katana and renamed/cloned packages
+        // (e.g. App Cloner / LSPatch clones) by checking for FacebookApplication
+        // in the bootstrap classloader instead of hardcoding the package name.
+        val appClass = runCatching {
+            Class.forName(APP_CLASS, false, param.classLoader)
+        }.getOrNull()
+        if (appClass == null) {
+            if (param.packageName == FACEBOOK_PACKAGE) {
+                L.e(TAG, "$APP_CLASS not found in bootstrap classloader — aborting")
+            }
+            return
+        }
+        hostPackageName = param.packageName
+        if (ProcessFilter.isSkipped(processName, hostPackageName)) {
             L.i(TAG, "Skipping background process $processName — no UI to patch")
             return
         }
 
-        L.i(TAG, "Facebook ready — hooking app onCreate")
+        L.i(TAG, "Facebook ready (${param.packageName}) — hooking app onCreate")
 
         // Authentication preferences live in the bootstrap dex. Observe the
         // factory before onCreate can cache a ViewerContext; install() retries
         // this observer later if the class is not yet available.
         runCatching { AccountHook.installSessionSource(this, param.classLoader) }
             .onFailure { L.w(TAG, "early account store observer failed", it) }
-
-        val appClass = runCatching {
-            Class.forName(APP_CLASS, false, param.classLoader)
-        }.getOrNull()
-
-        if (appClass == null) {
-            L.e(TAG, "$APP_CLASS not found in bootstrap classloader — aborting")
-            return
-        }
 
         // onCreate is declared on the abstract parent (NonBlockingApp); the
         // concrete class inherits it. Walk up until we find the declaration.
@@ -191,6 +196,8 @@ class ModuleMain : XposedModule() {
             .onFailure { L.e(TAG, "Settings init failed — toggles fall back to defaults", it) }
 
         if (context is Application && isMainProcess) {
+            runCatching { EmbeddedSettings.init(context) }
+                .onFailure { L.e(TAG, "Embedded settings init failed", it) }
             runCatching { RestartPrompt.init(context) }
                 .onFailure { L.e(TAG, "Restart prompt failed", it) }
         }

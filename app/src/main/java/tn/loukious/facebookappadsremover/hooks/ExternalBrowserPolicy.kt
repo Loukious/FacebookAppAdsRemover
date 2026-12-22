@@ -15,8 +15,13 @@ internal object ExternalBrowserPolicy {
     )
     private val internalDomains = setOf("facebook.com", "fb.com", "messenger.com", "meta.com")
 
-    fun destination(packageName: String?, className: String?, url: String?): String? {
-        if (packageName != FACEBOOK_PACKAGE || className !in browserActivities) return null
+    fun destination(
+        packageName: String?,
+        className: String?,
+        url: String?,
+        hostPackage: String = FACEBOOK_PACKAGE,
+    ): String? {
+        if (packageName != hostPackage || className !in browserActivities) return null
         var target = webUri(url) ?: return null
         // Decode only known link shims, never a random Facebook page's query.
         repeat(4) {

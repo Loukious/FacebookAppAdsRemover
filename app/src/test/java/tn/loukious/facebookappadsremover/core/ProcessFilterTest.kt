@@ -32,6 +32,15 @@ class ProcessFilterTest {
 
     @Test
     fun otherPackagesAreNotAffected() {
-        assertFalse(ProcessFilter.isSkipped("com.facebook.orca:fdidsync"))
+        assertFalse(ProcessFilter.isSkipped("com.facebook.orca:fdidsync", "com.facebook.katana"))
+    }
+
+    @Test
+    fun clonedFacebookBackgroundProcessesAreSkipped() {
+        assertFalse(ProcessFilter.isSkipped("com.facebook.katanb", "com.facebook.katanb"))
+        assertFalse(ProcessFilter.isSkipped("com.facebook.katanb:quicksilver", "com.facebook.katanb"))
+        assertTrue(ProcessFilter.isSkipped("com.facebook.katanb:fdidsync", "com.facebook.katanb"))
+        assertTrue(ProcessFilter.isSkipped("com.facebook.katana.clone:fbns", "com.facebook.katana.clone"))
+        assertTrue(ProcessFilter.isSkipped("com.facebook.katanb:notification"))
     }
 }

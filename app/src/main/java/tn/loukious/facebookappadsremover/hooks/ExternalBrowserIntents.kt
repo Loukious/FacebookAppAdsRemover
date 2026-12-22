@@ -12,8 +12,9 @@ internal object ExternalBrowserIntents {
     @SuppressLint("QueryPermissionsNeeded")
     fun replacement(context: Context, original: Intent): Intent? {
         val component = original.component ?: return null
+        val hostPackage = context.packageName
         val url = ExternalBrowserPolicy.destination(
-            component.packageName, component.className, original.dataString,
+            component.packageName, component.className, original.dataString, hostPackage,
         ) ?: return null
 
         // Resolve a generic web URL so verified app links cannot take over.
@@ -27,7 +28,7 @@ internal object ExternalBrowserIntents {
                 // registered for a particular website.
                 it.filter?.countDataAuthorities() == 0 &&
                     it.filter?.countDataPaths() == 0 &&
-                    it.activityInfo.packageName != "com.facebook.katana"
+                    it.activityInfo.packageName != hostPackage
             }
             .distinctBy { it.activityInfo.packageName }
         if (browsers.isEmpty()) return null

@@ -256,6 +256,12 @@ Two discovery results are persisted **inside the Facebook process**, and both ar
 - Read them with `adb logcat -s FacebookAppAdsRemover FBAR.Discovery`; every hook has its own `FBAR.*` tag.
 - Captured media URLs are logged only in debug builds, and Clean URL never logs the links it rewrites. Everything else is **not** gated behind `BuildConfig.DEBUG`: release builds are as loud as debug ones. Gating it is an open item.
 
+## LSPatch (rootless) & Facebook clones
+
+- **Cloned Facebook packages** (e.g. App Cloner or renamed packages) are supported without `staticScope` lock-in: enable the module for your clone package in LSPosed/Vector or patch it with LSPatch. Hooks detect `FacebookApplication` structurally instead of requiring the exact `com.facebook.katana` package name.
+- **JingMatrix LSPatch (Manager mode):** opening the module's Settings app automatically asks LSPatch Manager (`org.lsposed.lspatch.action.REQUEST_PUSH`) to push its remote-preferences service, so settings work without Shizuku.
+- **In-Facebook shortcut (all modes, including LSPatch Embedded):** **long-press the Facebook logo** at the top of the News Feed to open **Ads Remover** settings directly from inside Facebook — on rooted setups and LSPatch Manager mode it opens the standalone settings app, and in LSPatch Embedded mode (without the Manager app) it opens the built-in settings dialog (backed by the embedded remote store or host-local `fbar_prefs`).
+
 ## Build
 
 - Android app module: `app`

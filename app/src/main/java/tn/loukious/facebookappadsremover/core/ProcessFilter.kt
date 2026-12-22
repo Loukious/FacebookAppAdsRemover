@@ -13,8 +13,6 @@ package tn.loukious.facebookappadsremover.core
  * Audience Network) are deliberately not listed.
  */
 object ProcessFilter {
-    private const val FACEBOOK_PACKAGE = "com.facebook.katana"
-
     private val SKIPPED_SUFFIXES = listOf(
         ":fdidsync",
         ":fbns",
@@ -26,9 +24,12 @@ object ProcessFilter {
         ":pretosproc",
     )
 
-    fun isSkipped(processName: String?): Boolean {
-        if (processName == null || !processName.startsWith("$FACEBOOK_PACKAGE:")) return false
-        val suffix = processName.substring(FACEBOOK_PACKAGE.length)
+    fun isSkipped(processName: String?, hostPackage: String? = null): Boolean {
+        if (processName == null) return false
+        val colon = processName.indexOf(':')
+        if (colon <= 0) return false
+        if (hostPackage != null && processName.substring(0, colon) != hostPackage) return false
+        val suffix = processName.substring(colon)
         return SKIPPED_SUFFIXES.any { suffix.startsWith(it) }
     }
 }

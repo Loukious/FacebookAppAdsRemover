@@ -45,11 +45,19 @@ object NavigationTabHook {
     }
 
     private val hidden = Collections.synchronizedMap(WeakHashMap<View, OriginalVisibility>())
+    private val settingsLongPressArmed = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val armingSettingsTrigger = ThreadLocal<Boolean>()
     private val tabIdFields = ConcurrentHashMap<Class<*>, Optional<Field>>()
     private val hides = AtomicInteger()
     private val nativeLayouts = AtomicInteger()
     @Volatile private var frameworkInstalled = false
     @Volatile private var nativeInstalled = false
+
+    private val HEADER_MENU_DESCRIPTIONS = setOf("facebook logo")
+    private val settingsLongClickListener = View.OnLongClickListener { view ->
+        L.i(TAG, "settings long-press triggered on ${view.contentDescription ?: view.javaClass.simpleName}")
+        EmbeddedSettings.open(view.context)
+    }
 
     private fun enabled() = Enabled(
         reels = Settings.getBoolean(Settings.NAV_HIDE_REELS_TAB, false),
@@ -75,8 +83,26 @@ object NavigationTabHook {
             )).intercept(DescriptionHooker)
             installed++
         }.onFailure { L.w(TAG, "semantic-label fallback unavailable", it) }
+        runCatching {
+            module.hook(View::class.java.getDeclaredMethod(
+                "setOnLongClickListener", View.OnLongClickListener::class.java,
+            )).intercept(PreserveLongClickHooker)
+            installed++
+        }.onFailure { L.w(TAG, "long-click preservation hook unavailable", it) }
+        runCatching {
+            module.hook(View::class.java.getDeclaredMethod(
+                "setLongClickable", Boolean::class.javaPrimitiveType,
+            )).intercept(PreserveLongClickableHooker)
+            installed++
+        }.onFailure { L.w(TAG, "long-clickable preservation hook unavailable", it) }
+        runCatching {
+            module.hook(View::class.java.getDeclaredMethod(
+                "performLongClick", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType,
+            )).intercept(PerformLongClickHooker)
+            installed++
+        }.onFailure { L.w(TAG, "performLongClick hook unavailable", it) }
         frameworkInstalled = installed > 0
-        L.i(TAG, "navigation tab fallback: $installed/2 framework hooks")
+        L.i(TAG, "navigation tab fallback: $installed framework hooks")
         return frameworkInstalled
     }
 
@@ -142,6 +168,69 @@ object NavigationTabHook {
         }
     }
 
+    private fun armSettingsTrigger(view: View, source: String) {
+        val isNew = settingsLongPressArmed.put(view, true) == null
+        runCatching {
+            armingSettingsTrigger.set(true)
+            try {
+                view.isLongClickable = true
+                view.setOnLongClickListener(settingsLongClickListener)
+            } finally {
+                armingSettingsTrigger.remove()
+            }
+            if (isNew) L.i(TAG, "settings long-press trigger armed ($source)")
+        }.onFailure { L.w(TAG, "failed to arm settings trigger ($source)", it) }
+    }
+
+    private fun isSettingsTriggerView(view: View): Boolean {
+        if (settingsLongPressArmed.containsKey(view)) return true
+        val desc = view.contentDescription?.toString()?.trim()?.lowercase() ?: return false
+        return desc in HEADER_MENU_DESCRIPTIONS
+    }
+
+    /** Prevents Facebook from clearing/overwriting our long-click listener after we arm it. */
+    private object PreserveLongClickHooker : Hooker {
+        override fun intercept(chain: XposedInterface.Chain): Any? {
+            if (armingSettingsTrigger.get() == true) return chain.proceed()
+            val view = chain.thisObject as? View ?: return chain.proceed()
+            if (isSettingsTriggerView(view)) {
+                settingsLongPressArmed[view] = true
+                armingSettingsTrigger.set(true)
+                try {
+                    view.isLongClickable = true
+                } finally {
+                    armingSettingsTrigger.remove()
+                }
+                return chain.proceed(arrayOf(settingsLongClickListener))
+            }
+            return chain.proceed()
+        }
+    }
+
+    /** Prevents Facebook from resetting longClickable=false on our trigger views. */
+    private object PreserveLongClickableHooker : Hooker {
+        override fun intercept(chain: XposedInterface.Chain): Any? {
+            if (armingSettingsTrigger.get() == true) return chain.proceed()
+            val view = chain.thisObject as? View ?: return chain.proceed()
+            if (chain.args.firstOrNull() == false && isSettingsTriggerView(view)) {
+                return chain.proceed(arrayOf(true))
+            }
+            return chain.proceed()
+        }
+    }
+
+    /** Catches long-presses on trigger views even if Facebook bypassed the listener field. */
+    private object PerformLongClickHooker : Hooker {
+        override fun intercept(chain: XposedInterface.Chain): Any? {
+            val view = chain.thisObject as? View
+            if (view != null && isSettingsTriggerView(view)) {
+                L.i(TAG, "settings performLongClick intercepted on ${view.contentDescription ?: view.javaClass.simpleName}")
+                if (EmbeddedSettings.open(view.context)) return true
+            }
+            return chain.proceed()
+        }
+    }
+
     private object TabAddedHooker : Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             // Facebook must assign its own selection/context before we hide
@@ -192,11 +281,14 @@ object NavigationTabHook {
         override fun intercept(chain: XposedInterface.Chain): Any? {
             val result = chain.proceed()
             val view = chain.thisObject as? View ?: return result
+            val description = view.contentDescription?.toString()?.trim() ?: return result
+            // Long-pressing the Facebook logo in the top header opens module settings.
+            if (description.lowercase() in HEADER_MENU_DESCRIPTIONS) {
+                armSettingsTrigger(view, "header:$description")
+            }
             // Only navigation-specific labels can trigger a parent scan. This
             // avoids walking the actual feed on every description assignment.
-            if (NavigationTabPolicy.parse(view.contentDescription?.toString()) == null) {
-                return result
-            }
+            if (NavigationTabPolicy.parse(description) == null) return result
             val layout = view.parent as? LinearLayout ?: return result
             if (layout.childCount in 3..8) reconcile(layout, enabled())
             return result

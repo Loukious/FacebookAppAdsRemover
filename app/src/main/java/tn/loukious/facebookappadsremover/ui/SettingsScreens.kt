@@ -292,8 +292,11 @@ private fun SupportedVersionsDialog(installed: InstalledFacebookVersion, onDismi
                     installed.versionName != null -> installed.versionName
                     else -> "Unknown"
                 }
+                val packageSuffix = installed.packageName.takeIf {
+                    installed.status != FacebookVersionStatus.NOT_INSTALLED && it != FacebookVersions.FACEBOOK_PACKAGE
+                }?.let { "\nPackage: $it" } ?: ""
                 Text(
-                    "Installed: $installedLine",
+                    "Installed: $installedLine$packageSuffix",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -445,7 +448,7 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
                 SectionExtra.LAUNCHER -> rows += { shape ->
                     SwitchRow(
                         shape, R.drawable.ic_apps, "Show launcher icon",
-                        "Hide this app from the app drawer. You can still open it from LSPosed or Vector",
+                        "Hide this app from the app drawer. You can still open it by long-pressing the Facebook logo or from LSPosed/Vector",
                         checked = model.launcherVisible, enabled = true,
                     ) { if (it) model.updateLauncherVisible(true) else confirmHide = true }
                 }
@@ -489,7 +492,8 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
             text = {
                 Text(
                     "The icon disappears from your app drawer. Facebook keeps working, and so do its hooks.\n\n" +
-                        "To open this screen again: Xposed / Vector → Modules → Facebook App Ads Remover → settings.",
+                        "To open this screen again: long-press the Facebook logo at the top of your News Feed, " +
+                        "or open Xposed / Vector → Modules → Facebook App Ads Remover → settings.",
                 )
             },
             confirmButton = {

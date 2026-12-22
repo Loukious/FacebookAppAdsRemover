@@ -167,8 +167,12 @@ object Settings {
 
     private var prefs: SharedPreferences? = null
     private var remote: SharedPreferences? = null
+    private var localPrefs: SharedPreferences? = null
+    /** Writable prefs for LSPatch Embedded mode (in-process XposedService or local fallback). */
+    @Volatile private var writablePrefs: SharedPreferences? = null
     /** Held here: preferences keep their listeners weakly. */
     private var savedListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val changeCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     /**
      * Picks the prefs source for the Facebook process. Call once from
@@ -183,6 +187,7 @@ object Settings {
         val legacy = runCatching {
             context.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE)
         }.getOrNull()
+        localPrefs = legacy
         // Empty remote file = the settings app was never opened → keep
         // honoring whatever the legacy file holds until the UI takes over.
         val source = if (remote != null && remote.all.isNotEmpty()) remote else legacy
@@ -193,6 +198,44 @@ object Settings {
             source === legacy -> "legacy local prefs ($LEGACY_NAME)"
             else -> "none (defaults)"
         })
+    }
+
+    /**
+     * Supplies the writable preference store delivered in-process by LSPatch
+     * Embedded mode (via XposedServiceHelper). Calls from embedded settings
+     * write through this store so hooks and RestartPrompt see changes immediately.
+     */
+    fun attachWritableRemote(writable: SharedPreferences) {
+        writablePrefs = writable
+        // Promote remote as active source if it already has values or as soon as written.
+        if (remote != null && remote!!.all.isNotEmpty()) {
+            prefs = remote
+        }
+    }
+
+    /**
+     * Returns a writable SharedPreferences for the in-Facebook embedded
+     * settings UI: prefers the in-process XposedService remote store (JingMatrix
+     * LSPatch embedded mode), falling back to Facebook-local `fbar_prefs` when
+     * the framework lacks remote preference support (e.g. legacy embedded patchers).
+     */
+    fun embeddedWritablePrefs(context: Context): SharedPreferences? {
+        writablePrefs?.let { return it }
+        val local = localPrefs ?: runCatching {
+            context.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE)
+        }.getOrNull().also { localPrefs = it }
+        if (local != null && prefs == null) prefs = local
+        return local
+    }
+
+    /** True when the embedded framework did not provide remote preferences. */
+    val hasRemotePreferences: Boolean get() = remote != null
+
+    /** Notifies observers (e.g. RestartPrompt) after an in-Facebook settings edit. */
+    fun notifyLocalEdit() {
+        val source = remote?.takeIf { it.all.isNotEmpty() } ?: localPrefs
+        if (source != null) prefs = source
+        for (callback in changeCallbacks) runCatching(callback)
     }
 
     /** Reads a toggle; safe on hot paths and before [init]. */
@@ -212,7 +255,11 @@ object Settings {
 
     /** [onChange] may run on any thread. Call once, after [init]. */
     fun onSavedChanged(onChange: () -> Unit) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> onChange() }
+        changeCallbacks.add(onChange)
+        if (savedListener != null) return
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            for (callback in changeCallbacks) runCatching(callback)
+        }
         savedListener = listener
         runCatching { remote?.registerOnSharedPreferenceChangeListener(listener) }
             .onFailure { L.w(TAG, "can't observe remote preferences", it) }

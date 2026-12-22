@@ -9,9 +9,16 @@
         android:protectionLevel="signature" />
     <uses-permission android:name="tn.loukious.facebookappadsremover.permission.SESSION_BACKUP" />
 
-    <!-- Broadcasts to Facebook need package visibility (API 30+). -->
+    <!-- Broadcasts to Facebook and LSPatch manager push discovery need package visibility (API 30+). -->
     <queries>
         <package android:name="com.facebook.katana" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="fb" />
+        </intent>
+        <intent>
+            <action android:name="org.lsposed.lspatch.action.REQUEST_PUSH" />
+        </intent>
     </queries>
 
     <application

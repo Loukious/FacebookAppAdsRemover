@@ -31,13 +31,15 @@ data class InstalledFacebookVersion(
     val versionCode: Long?,
     val major: Int?,
     val status: FacebookVersionStatus,
+    val packageName: String = FacebookVersions.FACEBOOK_PACKAGE,
 )
 
 /**
  * Supported Facebook versions and local version detection for the settings UI.
  *
- * Uses the existing `<queries>` manifest entry for `com.facebook.katana` so no
- * extra permissions or network access are needed.
+ * Uses the `<queries>` manifest entries (official package + `fb://` handler)
+ * and the framework's active module scope so both stock Facebook and renamed
+ * clones are detected without requiring `QUERY_ALL_PACKAGES` or network access.
  */
 object FacebookVersions {
     const val FACEBOOK_PACKAGE = "com.facebook.katana"
@@ -54,19 +56,58 @@ object FacebookVersions {
         TestedFacebookVersion("576.0.0.42.73", 576, "Original port target"),
     )
 
-    fun detect(context: Context): InstalledFacebookVersion = runCatching {
-        val info = context.packageManager.getPackageInfo(FACEBOOK_PACKAGE, 0)
-        classify(info.versionName, PackageInfoCompat.getLongVersionCode(info))
-    }.getOrElse {
-        InstalledFacebookVersion(
+    /**
+     * Resolves all candidate Facebook packages (stock `com.facebook.katana`,
+     * packages in [scopedPackages], and installed `fb://` handlers such as
+     * renamed clones), preferring scoped packages and stock Facebook first.
+     */
+    fun targetPackages(context: Context, scopedPackages: Collection<String> = emptyList()): List<String> {
+        val candidates = LinkedHashSet<String>()
+        val scoped = scopedPackages.filter { it.isNotBlank() && it != context.packageName }
+        // Prefer explicitly scoped packages (clones or stock), then stock FB.
+        if (FACEBOOK_PACKAGE in scoped) candidates.add(FACEBOOK_PACKAGE)
+        candidates.addAll(scoped)
+        candidates.add(FACEBOOK_PACKAGE)
+        runCatching {
+            val probe = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("fb://feed"))
+            context.packageManager.queryIntentActivities(probe, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .filter { it.isNotBlank() && it != context.packageName && it != "com.facebook.lite" && it != "com.facebook.orca" }
+                .forEach(candidates::add)
+        }
+        return candidates.filter { pkg ->
+            runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        }
+    }
+
+    fun detect(context: Context, scopedPackages: Collection<String> = emptyList()): InstalledFacebookVersion {
+        val packages = targetPackages(context, scopedPackages)
+        val chosen = packages.firstOrNull() ?: return InstalledFacebookVersion(
             versionName = null,
             versionCode = null,
             major = null,
             status = FacebookVersionStatus.NOT_INSTALLED,
+            packageName = FACEBOOK_PACKAGE,
         )
+        return runCatching {
+            val info = context.packageManager.getPackageInfo(chosen, 0)
+            classify(info.versionName, PackageInfoCompat.getLongVersionCode(info), chosen)
+        }.getOrElse {
+            InstalledFacebookVersion(
+                versionName = null,
+                versionCode = null,
+                major = null,
+                status = FacebookVersionStatus.NOT_INSTALLED,
+                packageName = chosen,
+            )
+        }
     }
 
-    internal fun classify(versionName: String?, versionCode: Long? = null): InstalledFacebookVersion {
+    internal fun classify(
+        versionName: String?,
+        versionCode: Long? = null,
+        packageName: String = FACEBOOK_PACKAGE,
+    ): InstalledFacebookVersion {
         val normalized = versionName?.trim()?.takeIf { it.isNotEmpty() }
         val major = parseMajor(normalized)
         val status = when {
@@ -81,6 +122,7 @@ object FacebookVersions {
             versionCode = versionCode,
             major = major,
             status = status,
+            packageName = packageName,
         )
     }
 

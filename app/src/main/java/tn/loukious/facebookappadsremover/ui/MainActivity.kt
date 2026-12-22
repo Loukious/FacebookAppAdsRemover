@@ -86,6 +86,19 @@ class MainActivity : ComponentActivity(), SettingsModel {
      * process cannot open another app's content URIs without a grant, so the
      * picked JSON is read here (~15 KB) and shipped inside the broadcast.
      */
+    private var scopedPackages: List<String> = emptyList()
+
+    private fun targetFacebookPackages(): List<String> =
+        FacebookVersions.targetPackages(this, scopedPackages).ifEmpty { listOf(FACEBOOK) }
+
+    private fun sendToFacebook(intentBuilder: (String) -> Intent): Boolean {
+        var sentAny = false
+        for (pkg in targetFacebookPackages()) {
+            if (runCatching { sendBroadcast(intentBuilder(pkg)) }.isSuccess) sentAny = true
+        }
+        return sentAny
+    }
+
     private val pickSessionFile = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> onSessionFilePicked(uri) }
@@ -107,23 +120,30 @@ class MainActivity : ComponentActivity(), SettingsModel {
         // showing "connecting" forever.
         window.decorView.postDelayed({ if (!bound) moduleState = ModuleState.INACTIVE }, 3000)
 
-        ModuleServiceConnection.observe(onService)
+        ModuleServiceConnection.observe(this, onService)
     }
 
     private val onService: (XposedService?) -> Unit = { service ->
         prefs = service?.let { runCatching { it.getRemotePreferences(Settings.NAME) }.getOrNull() }
         if (service == null) {
+            scopedPackages = emptyList()
             runOnUiThread {
                 bound = false
                 moduleState = ModuleState.INACTIVE
+                facebookVersion = FacebookVersions.detect(this)
             }
         } else {
             migrateFromLocalStorage()
             migrateSplitAdToggles()
+            val scope = runCatching { service.scope }.getOrDefault(emptyList())
             val detail = runCatching {
                 "${service.frameworkName} ${service.frameworkVersion} (API ${service.apiVersion})"
             }.getOrNull()
-            runOnUiThread { onServiceReady(detail) }
+            runOnUiThread {
+                scopedPackages = scope
+                facebookVersion = FacebookVersions.detect(this, scope)
+                onServiceReady(detail)
+            }
         }
     }
 
@@ -210,10 +230,12 @@ class MainActivity : ComponentActivity(), SettingsModel {
             else SessionRequestKind.DIAGNOSTICS_SHARE
         val nonce = SessionResultReceiver.newRequestNonce(this, kind)
         ui.store.report = DiagnosticsRequest(nonce, action, android.os.SystemClock.elapsedRealtime())
-        val intent = Intent(SessionBackup.ACTION_DIAGNOSTICS).setPackage(FACEBOOK)
-            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            .putExtra(SessionBackup.EXTRA_NONCE, nonce)
-        if (runCatching { sendBroadcast(intent) }.isFailure) {
+        val sent = sendToFacebook { pkg ->
+            Intent(SessionBackup.ACTION_DIAGNOSTICS).setPackage(pkg)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra(SessionBackup.EXTRA_NONCE, nonce)
+        }
+        if (!sent) {
             SessionResultReceiver.cancelRequestNonce(this, nonce)
             ui.store.clearReport()
             Toast.makeText(this, "Couldn't request the report", Toast.LENGTH_SHORT).show()
@@ -279,7 +301,7 @@ class MainActivity : ComponentActivity(), SettingsModel {
 
     override fun onResume() {
         super.onResume()
-        facebookVersion = FacebookVersions.detect(this)
+        facebookVersion = FacebookVersions.detect(this, scopedPackages)
         ui.refresh()
         handlePendingReport()
     }
@@ -322,8 +344,9 @@ class MainActivity : ComponentActivity(), SettingsModel {
     private fun sendSession(action: String) {
         val kind = if (action == SessionBackup.ACTION_EXPORT) SessionRequestKind.EXPORT else SessionRequestKind.IMPORT
         val nonce = SessionResultReceiver.newRequestNonce(this, kind)
-        val intent = Intent(action).setPackage(FACEBOOK).putExtra(SessionBackup.EXTRA_NONCE, nonce)
-        val sent = runCatching { sendBroadcast(intent) }.isSuccess
+        val sent = sendToFacebook { pkg ->
+            Intent(action).setPackage(pkg).putExtra(SessionBackup.EXTRA_NONCE, nonce)
+        }
         if (!sent) SessionResultReceiver.cancelRequestNonce(this, nonce)
         Toast.makeText(
             this,
@@ -348,16 +371,18 @@ class MainActivity : ComponentActivity(), SettingsModel {
             return
         }
         val nonce = SessionResultReceiver.newRequestNonce(this, SessionRequestKind.IMPORT)
-        val intent = Intent(SessionBackup.ACTION_IMPORT_DATA)
-            .setPackage(FACEBOOK)
-            .putExtra(SessionBackup.EXTRA_DATA, text)
-            .putExtra(SessionBackup.EXTRA_NONCE, nonce)
-        runCatching { sendBroadcast(intent) }
-            .onSuccess { Toast.makeText(this, "Asking Facebook…", Toast.LENGTH_SHORT).show() }
-            .onFailure {
-                SessionResultReceiver.cancelRequestNonce(this, nonce)
-                Toast.makeText(this, "Broadcast failed — is Facebook installed?", Toast.LENGTH_SHORT).show()
-            }
+        val sent = sendToFacebook { pkg ->
+            Intent(SessionBackup.ACTION_IMPORT_DATA)
+                .setPackage(pkg)
+                .putExtra(SessionBackup.EXTRA_DATA, text)
+                .putExtra(SessionBackup.EXTRA_NONCE, nonce)
+        }
+        if (sent) {
+            Toast.makeText(this, "Asking Facebook…", Toast.LENGTH_SHORT).show()
+        } else {
+            SessionResultReceiver.cancelRequestNonce(this, nonce)
+            Toast.makeText(this, "Broadcast failed — is Facebook installed?", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // -------------------------------------------------------- migrations --

@@ -71,6 +71,17 @@ class ExternalBrowserPolicyTest {
         assertNull(destination("https://facebook.com/l.php?h=signature"))
     }
 
+    @Test fun clonedFacebookPackageRedirectsItsOwnBrowserActivities() {
+        val clone = "com.facebook.katanb"
+        assertEquals(
+            "https://example.org/post",
+            ExternalBrowserPolicy.destination(clone, browser, "https://example.org/post", hostPackage = clone),
+        )
+        assertNull(
+            ExternalBrowserPolicy.destination("com.facebook.katana", browser, "https://example.org/post", hostPackage = clone),
+        )
+    }
+
     @Test fun caseInsensitiveWebSchemesWork() {
         assertEquals("HTTPS://EXAMPLE.ORG/", destination("HTTPS://EXAMPLE.ORG/"))
         assertNull(destination("HTTPS://WWW.FACEBOOK.COM/"))
