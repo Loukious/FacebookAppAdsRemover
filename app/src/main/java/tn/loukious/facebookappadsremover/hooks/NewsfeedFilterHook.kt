@@ -140,8 +140,19 @@ object NewsfeedFilterHook {
         override fun category(item: Any): String? = categoryOf(item)
         override fun sponsored(item: Any): Boolean = categoryOf(item) == "SPONSORED"
         override fun aiContent(item: Any): Boolean = AiTransparencyInspector.isAiContent(item)
-        override fun searchableText(item: Any): String? =
+        override fun searchableText(item: Any): String? {
+            val parts = ArrayList<String>(4)
+            val story = if (item.javaClass.name == EDGE_CLASS) {
+                AiTransparencyInspector.primaryStory(item)
+            } else null
+            if (story != null) {
+                AiTransparencyInspector.extractStoryText(story, parts)
+            }
             runCatching { item.toString() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let(parts::add)
+            return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
+        }
     }
 
     /**
@@ -391,15 +402,18 @@ object NewsfeedFilterHook {
         }
 
         private fun scanRecycler(recycler: ViewGroup) {
-            val enabled = Settings.getBoolean(Settings.FEED_AI_CONTENT, false)
+            val aiEnabled = Settings.getBoolean(Settings.FEED_AI_CONTENT, false)
+            val keywords = if (Settings.getBoolean(Settings.FEED_KEYWORDS_ENABLED, false)) keywordList() else emptyList()
+            val enabled = aiEnabled || keywords.isNotEmpty()
             val scan = UiScan()
             var matched = 0
             for (i in 0 until recycler.childCount) {
                 val row = recycler.getChildAt(i)
                 if (enabled && hiddenRows.containsKey(row)) continue
-                if (enabled && containsAiDisclosure(row, scan)) {
+                val reason = if (enabled) matchUiRow(row, aiEnabled, keywords, scan) else null
+                if (reason != null) {
                     matched++
-                    hideRow(row)
+                    hideRow(row, reason)
                 } else {
                     restoreRow(row)
                 }
@@ -407,7 +421,8 @@ object NewsfeedFilterHook {
             val now = SystemClock.uptimeMillis()
             if (enabled && now - lastScanLogMs >= 10000) {
                 lastScanLogMs = now
-                L.i(TAG, "AI UI scan rows=${recycler.childCount} matches=$matched " +
+                L.i(TAG, "UI scan rows=${recycler.childCount} matches=$matched " +
+                    "ai=$aiEnabled keywords=${keywords.size} " +
                     "providers=${scan.providers} virtualNodes=${scan.virtualNodes} " +
                     "hostChildren=${scan.hostChildren} resolvedChildren=${scan.resolvedChildren} " +
                     "resolvedUnlinked=${scan.resolvedUnlinked} virtualMatches=${scan.virtualMatches} " +
@@ -416,11 +431,15 @@ object NewsfeedFilterHook {
         }
 
         fun onDescription(view: View, description: String?) {
-            if (!Settings.getBoolean(Settings.FEED_AI_CONTENT, false) || !isAiLabel(description)) return
+            val aiEnabled = Settings.getBoolean(Settings.FEED_AI_CONTENT, false)
+            val keywords = if (Settings.getBoolean(Settings.FEED_KEYWORDS_ENABLED, false)) keywordList() else emptyList()
+            val reason = matchText(description, aiEnabled, keywords) ?: return
             val (recycler, row) = findEnclosingFeedRow(view) ?: return
-            L.i(TAG, "AI content label on real View: ${view.javaClass.name}")
+            L.i(TAG, "UI filter ($reason) label on real View: ${view.javaClass.name}")
             recycler.post {
-                if (row.parent === recycler && containsAiDisclosure(row)) hideRow(row)
+                if (row.parent === recycler) {
+                    matchUiRow(row, aiEnabled, keywords)?.let { hideRow(row, it) }
+                }
             }
         }
 
@@ -450,33 +469,45 @@ object NewsfeedFilterHook {
             return false
         }
 
-        private fun containsAiDisclosure(root: View, scan: UiScan = UiScan()): Boolean {
+        private fun matchUiRow(
+            root: View,
+            aiEnabled: Boolean,
+            keywords: List<String>,
+            scan: UiScan = UiScan(),
+        ): String? {
             val stack = ArrayDeque<View>()
             stack.add(root)
             var visited = 0
             while (stack.isNotEmpty() && visited++ < MAX_DESCENDANTS) {
                 val view = stack.removeLast()
-                if (isAiLabel(view.contentDescription?.toString())) return true
-                if (view is TextView && isAiLabel(view.text?.toString())) return true
-                // Facebook's LithoViews expose the AI badge as virtual
+                matchText(view.contentDescription?.toString(), aiEnabled, keywords)?.let { return it }
+                if (view is TextView) {
+                    matchText(view.text?.toString(), aiEnabled, keywords)?.let { return it }
+                }
+                // Facebook's LithoViews expose text and the AI badge as virtual
                 // accessibility nodes, not View children. This is the same
                 // semantic tree visible in `uiautomator dump`.
-                if (containsVirtualAiDisclosure(view, scan)) return true
+                matchVirtualNodes(view, aiEnabled, keywords, scan)?.let { return it }
                 if (view is ViewGroup) {
                     for (i in 0 until view.childCount) stack.add(view.getChildAt(i))
                 }
             }
-            return false
+            return null
         }
 
-        private fun containsVirtualAiDisclosure(view: View, scan: UiScan): Boolean {
-            if (scan.virtualNodes >= MAX_VIRTUAL_NODES) return false
+        private fun matchVirtualNodes(
+            view: View,
+            aiEnabled: Boolean,
+            keywords: List<String>,
+            scan: UiScan,
+        ): String? {
+            if (scan.virtualNodes >= MAX_VIRTUAL_NODES) return null
             val provider = runCatching { view.accessibilityNodeProvider }.getOrNull()
-                ?: return false
+                ?: return null
             scan.providers++
             val host = runCatching {
                 provider.createAccessibilityNodeInfo(View.NO_ID)
-            }.getOrNull() ?: return false
+            }.getOrNull() ?: return null
             val pending = ArrayDeque<AccessibilityNodeInfo>()
             pending.add(host)
             scan.hostChildren += host.childCount
@@ -498,13 +529,13 @@ object NewsfeedFilterHook {
                 val node = pending.removeLast()
                 scan.virtualNodes++
                 try {
-                    if (isAiLabel(node.text?.toString()) ||
-                        isAiLabel(node.contentDescription?.toString())
-                    ) {
+                    val matched = matchText(node.text?.toString(), aiEnabled, keywords)
+                        ?: matchText(node.contentDescription?.toString(), aiEnabled, keywords)
+                    if (matched != null) {
                         scan.virtualMatches++
                         // Recycle any queued nodes before returning.
                         while (pending.isNotEmpty()) recycleNode(pending.removeLast())
-                        return true
+                        return matched
                     }
                     val childCount = node.childCount.coerceAtMost(80)
                     for (i in 0 until childCount) {
@@ -520,7 +551,17 @@ object NewsfeedFilterHook {
                 }
             }
             while (pending.isNotEmpty()) recycleNode(pending.removeLast())
-            return false
+            return null
+        }
+
+        private fun matchText(value: String?, aiEnabled: Boolean, keywords: List<String>): String? {
+            if (value.isNullOrBlank()) return null
+            if (aiEnabled && isAiLabel(value)) return "AI_CONTENT"
+            if (keywords.isNotEmpty()) {
+                val lower = value.lowercase()
+                if (keywords.any(lower::contains)) return "KEYWORD"
+            }
+            return null
         }
 
         private fun virtualChild(
@@ -549,7 +590,7 @@ object NewsfeedFilterHook {
                 text.startsWith("$AI_UI_LABEL ·", ignoreCase = true)
         }
 
-        private fun hideRow(row: View) {
+        private fun hideRow(row: View, reason: String) {
             if (hiddenRows.containsKey(row)) return
             val lp = row.layoutParams ?: return
             hiddenRows[row] = HiddenRowState(lp.height, row.visibility)
@@ -558,7 +599,7 @@ object NewsfeedFilterHook {
             row.layoutParams = lp
             row.visibility = View.GONE
             row.requestLayout()
-            L.i(TAG, "UI fallback hid AI-content feed row")
+            L.i(TAG, "UI fallback hid feed row ($reason)")
         }
 
         private fun restoreRow(row: View) {

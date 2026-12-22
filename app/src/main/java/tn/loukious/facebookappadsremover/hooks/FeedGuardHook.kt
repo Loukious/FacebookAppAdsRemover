@@ -191,8 +191,7 @@ object FeedGuardHook {
         override fun category(item: Any): String? = inspector().categoryForFilter(item)
         override fun sponsored(item: Any): Boolean = inspector().isDefinitelySponsoredFeedItem(item)
         override fun aiContent(item: Any): Boolean = inspector().isAiContentFeedItem(item)
-        override fun searchableText(item: Any): String? =
-            runCatching { item.toString() }.getOrNull()
+        override fun searchableText(item: Any): String? = inspector().searchableText(item)
     }
 
     private fun inspector(): FeedItemInspector {
@@ -1020,6 +1019,45 @@ object FeedGuardHook {
         fun categoryForFilter(value: Any?): String? {
             if (value == null) return null
             return readCategory(value) ?: readCategory(edgeFrom(value))
+        }
+
+        /**
+         * Unwraps CSR storage wrappers (e.g. CustomCSRInternalModelImpl whose
+         * own toString() only prints its primary key) to reach the underlying
+         * GraphQLFeedUnitEdge, GraphQLStory and feed unit text for keyword matching.
+         */
+        fun searchableText(value: Any?): String? {
+            if (value == null) return null
+            val parts = ArrayList<String>(4)
+            val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+            fun append(obj: Any?) {
+                if (obj == null || !seen.add(obj)) return
+                val text = runCatching { obj.toString() }.getOrNull()
+                if (!text.isNullOrBlank()) parts.add(text)
+            }
+            val edge = edgeFrom(value)
+            if (edge != null) {
+                val story = if (edge.javaClass.name == GRAPHQL_FEED_UNIT_EDGE_CLASS) {
+                    AiTransparencyInspector.primaryStory(edge)
+                } else null
+                if (story != null && seen.add(story)) {
+                    AiTransparencyInspector.extractStoryText(story, parts)
+                }
+                val unit = feedUnitFrom(edge)
+                if (unit != null && unit !== story) {
+                    if (unit.javaClass.name == "com.facebook.graphql.model.GraphQLStory" && seen.add(unit)) {
+                        AiTransparencyInspector.extractStoryText(unit, parts)
+                    } else {
+                        append(unit)
+                    }
+                }
+                append(edge)
+            } else if (value.javaClass.name == "com.facebook.graphql.model.GraphQLStory") {
+                AiTransparencyInspector.extractStoryText(value, parts)
+            } else {
+                append(value)
+            }
+            return parts.takeIf { it.isNotEmpty() }?.joinToString("\n")
         }
 
         /** Cached rows often wrap the GraphQL edge in a storage-pool item. */

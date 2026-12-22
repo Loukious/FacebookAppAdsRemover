@@ -11,6 +11,19 @@ internal object AiTransparencyInspector {
     private const val STORY_CLASS = "com.facebook.graphql.model.GraphQLStory"
     /** GraphQLFeedUnitEdge.node; FB 580's non-inflating virtual cache key. */
     private const val PRIMARY_NODE_HASH = 0x0033ae02
+    // GraphQL Java String.hashCode() field hashes for story keyword extraction
+    // (including Facebook's automatic alt-text / OCR descriptions on photos).
+    private const val ATTACHMENTS_HASH = -738997328               // "attachments"
+    private const val SUBATTACHMENTS_HASH = 1048094064            // "subattachments"
+    private const val ALL_SUBATTACHMENTS_HASH = 1130300366        // "all_subattachments"
+    private const val NODES_HASH = 104993457                      // "nodes"
+    private const val MEDIA_HASH = 103772132                      // "media"
+    private const val ATTACHED_STORY_HASH = -1842344294           // "attached_story"
+    private const val ACCESSIBILITY_CAPTION_HASH = -363605003     // "accessibility_caption"
+    private const val PHOTO_ACCESSIBILITY_CAPTION_HASH = 1457308072 // "photo_accessibility_caption"
+    private const val TEXT_HASH = 3556653                         // "text"
+    private const val DESCRIPTION_HASH = -1724546052              // "description"
+    private const val TITLE_HASH = 110371416                      // "title"
     // The story also carries gen_ai_transparency_label_info (0x39dd8998),
     // but its existence and "AI content" title are *not* a safe keep/remove
     // decision: ordinary stories carry that optional label data on FB 580.
@@ -35,7 +48,11 @@ internal object AiTransparencyInspector {
     private val cachedBooleanCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
     private val booleanValueCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
     private val getTreeCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
+    private val getTreeListCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
+    private val getStringCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
+    private val getCachedStringCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
     private val virtualModelCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
+    private val virtualModelListCache = ConcurrentHashMap<Class<*>, java.util.Optional<Method>>()
 
     /** TreeJNI-model getters per class, resolved once. */
     private val modelGetterCache = ConcurrentHashMap<Class<*>, List<Method>>()
@@ -68,7 +85,7 @@ internal object AiTransparencyInspector {
             Collections.newSetFromMap(IdentityHashMap<Any, Boolean>()))
     }
 
-    private fun primaryStory(edge: Any): Any? {
+    internal fun primaryStory(edge: Any): Any? {
         // Do not invoke unknown interface-returning getters: on FB 580,
         // GraphQLFeedUnitEdge.BOq() calls inflateFeedUnit() as a side effect.
         // The stable BaseModelWithTree API reads the GraphQL `node` field
@@ -77,6 +94,80 @@ internal object AiTransparencyInspector {
             "getCachedVirtualModel") ?: return null
         val value = runCatching { getter.invoke(edge, PRIMARY_NODE_HASH) }.getOrNull()
         return value?.takeIf { it.javaClass.name == STORY_CLASS }
+    }
+
+    /**
+     * Collects searchable text from a [GraphQLStory] (and any shared
+     * `attached_story`): story `toString()`, attachment titles/descriptions,
+     * and Facebook's automatic alt-text (`accessibility_caption` /
+     * `photo_accessibility_caption`, which includes AI image descriptions and
+     * OCR text extracted from photos). Uses stable GraphQL field hashes.
+     */
+    internal fun extractStoryText(story: Any?, out: MutableList<String>, depth: Int = 0) {
+        if (story == null || depth > 1) return
+        runCatching { story.toString() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let(out::add)
+        collectAttachmentsText(story, out)
+        // Shared / reshared posts carry their text and photos inside attached_story.
+        val attached = treeField(story, ATTACHED_STORY_HASH)
+        if (attached != null && attached !== story) {
+            extractStoryText(attached, out, depth + 1)
+        }
+    }
+
+    private fun collectAttachmentsText(story: Any, out: MutableList<String>) {
+        val attachments = treeListField(story, ATTACHMENTS_HASH) ?: return
+        for (attachment in attachments) {
+            if (attachment == null) continue
+            collectAttachmentNodeText(attachment, out)
+            // Multi-photo / carousel posts store each image in subattachments
+            // or all_subattachments.nodes.
+            treeListField(attachment, SUBATTACHMENTS_HASH)?.forEach { sub ->
+                if (sub != null) collectAttachmentNodeText(sub, out)
+            }
+            treeField(attachment, ALL_SUBATTACHMENTS_HASH)?.let { conn ->
+                treeListField(conn, NODES_HASH)?.forEach { sub ->
+                    if (sub != null) collectAttachmentNodeText(sub, out)
+                }
+            }
+        }
+    }
+
+    private fun collectAttachmentNodeText(attachment: Any, out: MutableList<String>) {
+        stringField(attachment, PHOTO_ACCESSIBILITY_CAPTION_HASH)?.let(out::add)
+        stringField(attachment, ACCESSIBILITY_CAPTION_HASH)?.let(out::add)
+        treeField(attachment, TITLE_HASH)?.let { stringField(it, TEXT_HASH) }?.let(out::add)
+        treeField(attachment, DESCRIPTION_HASH)?.let { stringField(it, TEXT_HASH) }?.let(out::add)
+        val media = treeField(attachment, MEDIA_HASH) ?: return
+        stringField(media, ACCESSIBILITY_CAPTION_HASH)?.let(out::add)
+        stringField(media, PHOTO_ACCESSIBILITY_CAPTION_HASH)?.let(out::add)
+    }
+
+    private fun treeField(obj: Any, hash: Int): Any? {
+        reflectiveMethod(getTreeCache, obj.javaClass, "getTree")
+            ?.let { runCatching { it.invoke(obj, hash) }.getOrNull() }
+            ?.let { return it }
+        return reflectiveMethod(virtualModelCache, obj.javaClass, "getCachedVirtualModel")
+            ?.let { runCatching { it.invoke(obj, hash) }.getOrNull() }
+    }
+
+    private fun treeListField(obj: Any, hash: Int): Iterable<*>? {
+        reflectiveMethod(getTreeListCache, obj.javaClass, "getTreeList")
+            ?.let { runCatching { it.invoke(obj, hash) as? Iterable<*> }.getOrNull() }
+            ?.takeIf { it.iterator().hasNext() }
+            ?.let { return it }
+        return reflectiveMethod(virtualModelListCache, obj.javaClass, "getCachedVirtualModelList")
+            ?.let { runCatching { it.invoke(obj, hash) as? Iterable<*> }.getOrNull() }
+    }
+
+    private fun stringField(obj: Any, hash: Int): String? {
+        val cached = reflectiveMethod(getCachedStringCache, obj.javaClass, "getCachedString")
+            ?.let { runCatching { it.invoke(obj, hash) as? String }.getOrNull() }
+        if (!cached.isNullOrBlank()) return cached
+        return reflectiveMethod(getStringCache, obj.javaClass, "getString")
+            ?.let { runCatching { it.invoke(obj, hash) as? String }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
     }
 
     private fun isPrimaryStoryAi(story: Any): Boolean {

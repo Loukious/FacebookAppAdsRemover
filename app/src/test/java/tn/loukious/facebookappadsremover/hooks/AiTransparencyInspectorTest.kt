@@ -78,4 +78,55 @@ class AiTransparencyInspectorTest {
         assertTrue(AiTransparencyInspector.isAiContent(
             GraphQLFeedUnitEdge(GraphQLStory(disclosed = true))))
     }
+
+    private class FakeTextTree(
+        private val strings: Map<Int, String> = emptyMap(),
+        private val trees: Map<Int, Any> = emptyMap(),
+        private val treeLists: Map<Int, List<Any>> = emptyMap(),
+        private val repr: String = "",
+    ) {
+        fun getCachedString(hash: Int): String? = strings[hash]
+        fun getTree(hash: Int): Any? = trees[hash]
+        fun getTreeList(hash: Int): List<Any>? = treeLists[hash]
+        override fun toString(): String = repr
+    }
+
+    @Test fun extractStoryTextIncludesPhotoAccessibilityCaptionsAndSharedPosts() {
+        val media = FakeTextTree(
+            strings = mapOf("accessibility_caption".hashCode() to "May be an image of Ironman and text that says Avengers Doomsday"),
+        )
+        val subMedia = FakeTextTree(
+            strings = mapOf("accessibility_caption".hashCode() to "May be an image of Thor holding Mjolnir"),
+        )
+        val connMedia = FakeTextTree(
+            strings = mapOf("photo_accessibility_caption".hashCode() to "May be an image of text that says Odin"),
+        )
+        val subAttachment = FakeTextTree(trees = mapOf("media".hashCode() to subMedia))
+        val connNode = FakeTextTree(trees = mapOf("media".hashCode() to connMedia))
+        val allSubattachments = FakeTextTree(treeLists = mapOf("nodes".hashCode() to listOf(connNode)))
+        val attachment = FakeTextTree(
+            trees = mapOf(
+                "media".hashCode() to media,
+                "all_subattachments".hashCode() to allSubattachments,
+            ),
+            treeLists = mapOf("subattachments".hashCode() to listOf(subAttachment)),
+        )
+        val sharedStory = FakeTextTree(
+            repr = "Shared story body",
+            treeLists = mapOf("attachments".hashCode() to listOf(attachment)),
+        )
+        val rootStory = FakeTextTree(
+            repr = "Top caption",
+            trees = mapOf("attached_story".hashCode() to sharedStory),
+        )
+
+        val parts = ArrayList<String>()
+        AiTransparencyInspector.extractStoryText(rootStory, parts)
+        val combined = parts.joinToString("\n")
+        assertTrue(combined.contains("Top caption"))
+        assertTrue(combined.contains("Shared story body"))
+        assertTrue(combined.contains("Avengers Doomsday"))
+        assertTrue(combined.contains("Thor holding Mjolnir"))
+        assertTrue(combined.contains("text that says Odin"))
+    }
 }
