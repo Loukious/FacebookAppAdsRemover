@@ -4,9 +4,9 @@ Telegram: [Facebook Ads Remover announcements](https://t.me/LoukiousFB)
 
 An LSPosed/Xposed module for `com.facebook.katana` that removes ads using structural DexKit discovery plus guarded, version-specific fast paths.
 
-Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55` and `591.1.0.61.56`. Module `1.27` (versionCode 28). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
+Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.28` (versionCode 29). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
 
-Version 1.27 adds Facebook menu customization, Material You accent colors, and a Turn off HDR option, improves auto-refresh blocking on Facebook 588, and reduces the release APK size. Existing settings are retained, while discovery caches refresh for the new module version. HDR suppression still needs verification on an HDR-capable phone.
+Version 1.28 adds full Facebook 591 support, **Back leaves the feed**, **Video speed**, a Home-screen **Facebook version detector & supported version list**, an independent **Show repost buttons** toggle (off by default), **LSPatch (Manager & Embedded)** and **Facebook clone** support (with a **long-press Facebook logo** shortcut to open settings), an in-Facebook restart prompt, privacy and download fixes, and keyword filtering across unwrapped GraphQL story text and photo OCR/alt-text descriptions. Existing settings are retained, while discovery caches refresh for the new module version.
 
 ## Features
 
@@ -27,7 +27,7 @@ Everything below is available from the module's settings app. The defaults shown
    - **Hide People You May Know** — removes People You May Know feed units.
    - **Hide Stories in feed** — removes the Stories tray and its feed render.
    - **Hide AI-generated content** — filters stories Facebook marks as self-disclosed or Meta-detected AI content.
-   - **Keyword filter** — hides feed stories containing any configured keyword, case-insensitively.
+   - **Keyword filter** — hides feed stories whose text, shared posts, or photo descriptions (OCR/alt-text) contain any configured keyword, case-insensitively.
    - **Block auto-refresh** — blocks revisit, warm-start, foreground, forced and Back-button News Feed refreshes.
    - **Back leaves the feed** — Back on the News Feed leaves Facebook at once instead of scrolling to the top and refreshing.
 
@@ -66,6 +66,7 @@ Everything below is available from the module's settings app. The defaults shown
 9. **Video**
    - **Resume video position** — optionally restores the last saved playback position when reopening a video; manual seeking always takes priority.
    - **Background playback** — keeps the tracked video playing while Facebook is backgrounded, without a floating window.
+   - **Video speed** — starts every new video at the chosen playback speed (`Off`, `1.25×`–`3×`) while preserving manual speed changes in Facebook's own menu.
 
 10. **Account**
     - **Export session** — exports Facebook's authentication and login-session files.

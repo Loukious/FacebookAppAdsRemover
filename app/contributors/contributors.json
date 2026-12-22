@@ -1,17 +1,24 @@
 [
   {
     "login": "Loukious",
-    "added": 35595,
-    "removed": 14357,
+    "added": 40239,
+    "removed": 15061,
     "url": "https://github.com/Loukious",
     "avatar": "avatars/Loukious.webp",
     "owner": true
   },
   {
     "login": "Solomag",
-    "added": 329,
-    "removed": 227,
+    "added": 5340,
+    "removed": 1334,
     "url": "https://github.com/Solomag",
     "avatar": "avatars/Solomag.webp"
+  },
+  {
+    "login": "akano12",
+    "added": 1009,
+    "removed": 2574,
+    "url": "https://github.com/akano12",
+    "avatar": "avatars/akano12.webp"
   }
 ]
