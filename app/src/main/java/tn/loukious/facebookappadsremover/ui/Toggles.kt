@@ -155,6 +155,7 @@ val TOGGLE_ICONS: Map<String, Int> = mapOf(
     Settings.CHAT_ORIGINAL_VIDEOS to R.drawable.ic_movie,
     Settings.CHAT_VOICE_HQ to R.drawable.ic_headphones,
     Settings.CHAT_SAVE_VOICE to R.drawable.ic_download,
+    Settings.CHAT_VIEW_ONCE_UNLIMITED to R.drawable.ic_visibility_off,
     Settings.UPLOAD_RAW_PHOTOS to R.drawable.ic_screenshot,
     Settings.UPLOAD_RAW_VIDEOS to R.drawable.ic_movie,
     Settings.LINKS_CLEAN_COPIED to R.drawable.ic_clipboard,
@@ -361,6 +362,12 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
             false, CHATS,
         ),
         ToggleSpec(Settings.CHAT_VOICE_HQ, "Better voice messages", "Recorded in high quality, without noise removal and volume control", false, CHATS),
+        ToggleSpec(
+            Settings.CHAT_VIEW_ONCE_UNLIMITED,
+            "Reopen view-once photos",
+            "Open view-once photos and videos as often as you like, while Facebook still has them. The sender isn't told that you opened them",
+            false, CHATS,
+        ),
         ToggleSpec(
             Settings.CHAT_SAVE_VOICE,
             "Save voice messages",

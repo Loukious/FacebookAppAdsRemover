@@ -23,6 +23,7 @@ import tn.loukious.facebookappadsremover.hooks.BackgroundPlaybackHook
 import tn.loukious.facebookappadsremover.hooks.BuiltInMessengerHook
 import tn.loukious.facebookappadsremover.hooks.ChatMediaHook
 import tn.loukious.facebookappadsremover.hooks.ChatPrivacyHook
+import tn.loukious.facebookappadsremover.hooks.ChatViewOnceHook
 import tn.loukious.facebookappadsremover.hooks.ChatVoiceSaveHook
 import tn.loukious.facebookappadsremover.hooks.CleanUrlHook
 import tn.loukious.facebookappadsremover.hooks.CopiedLinksHook
@@ -102,7 +103,7 @@ class ModuleMain : XposedModule() {
 
         /** The same for chats. They come first: until then, chats open in the Messenger app. */
         private val CHAT_TARGETS =
-            ChatPrivacyHook.targets + ChatMediaHook.targets + ChatVoiceSaveHook.targets +
+            ChatPrivacyHook.targets + ChatMediaHook.targets + ChatVoiceSaveHook.targets + ChatViewOnceHook.targets +
                 BuiltInMessengerHook.targets
 
         /** Class-map entries a complete discovery snapshot always has. */
@@ -609,6 +610,7 @@ class ModuleMain : XposedModule() {
             attempt("Chat privacy") { ChatPrivacyHook.install(this, methods) }
             attempt("Chat media") { ChatMediaHook.install(this, methods, context) }
             attempt("Saving voice messages") { ChatVoiceSaveHook.install(this, methods, context) }
+            attempt("View-once photos") { ChatViewOnceHook.install(this, methods) }
         }
         // Last: it leads into those chats, and what they report must be blocked by then.
         attempt("Built-in Messenger") { BuiltInMessengerHook.install(this, methods) }

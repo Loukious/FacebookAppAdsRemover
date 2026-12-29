@@ -78,6 +78,7 @@ Everything below is available from the module's settings app. The defaults shown
       - **Send original photos** and **Send original videos** — without shrinking them, up to 25 MB and 100 MB. Their location is removed.
       - **Better voice messages** — recorded in high quality, without noise removal and volume control.
       - **Save voice messages** — adds **Save audio** when you hold a voice message.
+      - **Reopen view-once photos** — as often as you like, while Facebook still has them. Videos open in a small player of the module, because Facebook itself can't open them. The sender isn't told that you opened them.
 
 11. **Uploads**
     - **Original photos** — uploads JPEG, PNG and WebP photos without shrinking them.

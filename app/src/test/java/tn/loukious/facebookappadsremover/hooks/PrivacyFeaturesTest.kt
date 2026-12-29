@@ -93,4 +93,32 @@ class PrivacyFeaturesTest {
         assertFalse(Voice::class.java.getField("enableDtx").getBoolean(voice))
         assertEquals(16_000, Voice::class.java.getField("sampleRate").getInt(voice))
     }
+
+    private enum class Kind { NONE, VIEW_ONCE, ALLOW_REPLAY }
+    private class Extra(@JvmField val kind: Kind, @JvmField val playable: Boolean)
+    private open class Message(@JvmField val extras: Map<Any, Any>)
+    private class PhotoMessage(extras: Map<Any, Any>) : Message(extras)
+
+    @Test fun viewOncePhotosCanBeMadePlayableAndBack() {
+        val extra = Extra(Kind.VIEW_ONCE, false)
+        val state = ChatViewOnceHook.stateOfMessage(PhotoMessage(mapOf("other" to "text", "state" to extra)))!!
+        assertFalse(state.playable)
+        state.playable = true
+        assertTrue(Extra::class.java.getField("playable").getBoolean(extra))
+        state.playable = false
+        assertFalse(Extra::class.java.getField("playable").getBoolean(extra))
+    }
+
+    @Test fun otherPhotosHaveNoViewOnceState() {
+        assertEquals(null, ChatViewOnceHook.stateOfMessage(PhotoMessage(mapOf("state" to Extra(Kind.ALLOW_REPLAY, false)))))
+        assertEquals(null, ChatViewOnceHook.stateOfMessage(PhotoMessage(emptyMap())))
+    }
+
+    @Test fun videosAreRecognizedByContent() {
+        fun head(vararg bytes: Int) = ByteArray(12).also { head -> bytes.forEachIndexed { at, byte -> head[at] = byte.toByte() } }
+        assertTrue(ChatViewOnceHook.isVideo(head(0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70)))
+        assertTrue(ChatViewOnceHook.isVideo(head(0x1a, 0x45, 0xdf, 0xa3)))
+        assertFalse(ChatViewOnceHook.isVideo(head(0xff, 0xd8, 0xff, 0xe0)))
+        assertFalse(ChatViewOnceHook.isVideo(ByteArray(0)))
+    }
 }

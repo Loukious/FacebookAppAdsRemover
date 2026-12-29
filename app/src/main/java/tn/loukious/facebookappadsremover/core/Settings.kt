@@ -140,6 +140,7 @@ object Settings {
     const val CHAT_ORIGINAL_VIDEOS = "messenger.originalVideos"
     const val CHAT_VOICE_HQ = "messenger.voiceQuality"
     const val CHAT_SAVE_VOICE = "messenger.saveVoice"
+    const val CHAT_VIEW_ONCE_UNLIMITED = "messenger.viewOnceUnlimited"
 
     /** Others see you as offline; you still see them. */
     const val PRIVACY_HIDE_ACTIVE = "privacy.hideActiveStatus"
