@@ -4,9 +4,9 @@ Telegram: [Facebook Ads Remover announcements](https://t.me/LoukiousFB)
 
 An LSPosed/Xposed module for `com.facebook.katana` that removes ads using structural DexKit discovery plus guarded, version-specific fast paths.
 
-Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.28` (versionCode 29). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
+Original port target: Facebook `576.0.0.42.73`; development/device testing also covers `580.0.0.51.74`, `587.0.0.39.55`, `588.x`/`589.x` and `591.1.0.61.56`. Module `1.29` (versionCode 30). Discovery is primarily structural rather than based on hardcoded obfuscated class names, but an individual hook can still need revision after a Facebook update. Older versions (571 and below) are no longer supported.
 
-Version 1.28 adds full Facebook 591 support, **Back leaves the feed**, **Video speed**, a Home-screen **Facebook version detector & supported version list**, an independent **Show repost buttons** toggle (off by default), **LSPatch (Manager & Embedded)** and **Facebook clone** support (with a **long-press Facebook logo** shortcut to open settings), an in-Facebook restart prompt, privacy and download fixes, and keyword filtering across unwrapped GraphQL story text and photo OCR/alt-text descriptions. Existing settings are retained, while discovery caches refresh for the new module version.
+Version 1.29 fixes downloads that saved the picture or sound of another video, and adds **chats inside Facebook** with their own privacy, original-quality, voice message and view-once options, **Material You backgrounds** with a wider **Material You accent**, **Hide active status**, **Block data collection**, original-quality photo and video uploads, cleaned copied links, and Facebook's internal menu. For patched copies it adds a signature bypass and installing beside Meta's other apps. Existing settings are retained, while discovery caches refresh for the new module version.
 
 ## Features
 
