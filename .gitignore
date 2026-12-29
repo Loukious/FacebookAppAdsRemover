@@ -13,3 +13,7 @@ local.properties
 .kotlin/
 *.log
 *.js
+keystore.properties
+*.keystore
+*.jks
+*.p12

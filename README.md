@@ -327,6 +327,8 @@ Build the debug APK with:
 
 `versionCode` / `versionName` live in `app/build.gradle.kts`; the output lands in `app/build/outputs/apk/debug/FacebookAppAdsRemover-v<versionName>-debug.apk`.
 
+Releases are built, signed and published by `.github/workflows/release.yml` when a tag equal to `versionName` is pushed. Started by hand, it only builds the signed APK and attaches it to the run.
+
 ## Current Direction
 
 - Prefer stable strings, type signatures, and runtime structure over obfuscated identifiers.

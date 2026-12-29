@@ -1,0 +1,84 @@
+name: Release
+
+# Pushing a tag such as 1.29 publishes a release with the signed APK.
+# Started by hand, it only builds: the APK is attached to the run.
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write  # to create the release
+    env:
+      # SHA-256 of the release certificate. Another key couldn't update installed copies.
+      CERTIFICATE: d84af85f12e9bc223def6e399e1bf0bc00a50502df532558e7c5d551d1f36348
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with versionName
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but versionName is $version"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" > /dev/null || true
+
+      - name: Test
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build the signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::The secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD are needed"
+            exit 1
+          fi
+          trap 'rm -f "$RUNNER_TEMP/release.keystore" keystore.properties' EXIT
+          umask 077
+          base64 -d <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/release.keystore"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=loukious-release\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.keystore" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > keystore.properties
+          ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Check the signature
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          cd app/build/outputs/apk/release
+          "$tools/apksigner" verify --print-certs ./*.apk | tee /dev/stderr | grep -q "SHA-256 digest: $CERTIFICATE"
+          sha256sum ./*.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: github.ref_type != 'tag'
+        with:
+          name: FacebookAppAdsRemover
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" app/build/outputs/apk/release/*.apk \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "v$GITHUB_REF_NAME" --generate-notes
