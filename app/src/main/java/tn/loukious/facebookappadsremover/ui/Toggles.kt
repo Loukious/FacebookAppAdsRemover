@@ -23,6 +23,9 @@ data class ToggleSpec(
     val group: String? = null,
 )
 
+/** What works in chats inside Facebook only. */
+private const val CHATS = "Chats inside Facebook"
+
 /**
  * Non-toggle controls rendered inside a section, below its switches. [NONE] is
  * the common case: a section that is only switches.
@@ -42,6 +45,12 @@ enum class SectionExtra {
      * framework service.
      */
     LAUNCHER,
+
+    /** Button that opens Facebook's internal settings. */
+    INTERNAL_MENU,
+
+    /** Button that prepares a Facebook APK to be installed beside Meta's other apps. */
+    INSTALL_BESIDE,
 
     /** Playback-speed choice (Settings.VIDEO_SPEED), shown under the section's switches. */
     SPEED,
@@ -135,6 +144,21 @@ val TOGGLE_ICONS: Map<String, Int> = mapOf(
     Settings.DOWNLOAD_CLIPBOARD to R.drawable.ic_clipboard,
     Settings.VIDEO_RESUME to R.drawable.ic_history,
     Settings.VIDEO_BACKGROUND to R.drawable.ic_headphones,
+    Settings.VIDEO_FIX_SDR_BLACKS to R.drawable.ic_contrast,
+    Settings.PRIVACY_HIDE_ACTIVE to R.drawable.ic_visibility_off,
+    Settings.PRIVACY_BLOCK_TELEMETRY to R.drawable.ic_shield,
+    Settings.MESSENGER_BUILT_IN to R.drawable.ic_chat,
+    Settings.CHAT_HIDE_TYPING to R.drawable.ic_visibility_off,
+    Settings.CHAT_HIDE_SEEN to R.drawable.ic_visibility_off,
+    Settings.CHAT_HIDE_INSTANT_SEEN to R.drawable.ic_visibility_off,
+    Settings.CHAT_ORIGINAL_PHOTOS to R.drawable.ic_screenshot,
+    Settings.CHAT_ORIGINAL_VIDEOS to R.drawable.ic_movie,
+    Settings.CHAT_VOICE_HQ to R.drawable.ic_headphones,
+    Settings.CHAT_SAVE_VOICE to R.drawable.ic_download,
+    Settings.UPLOAD_RAW_PHOTOS to R.drawable.ic_screenshot,
+    Settings.UPLOAD_RAW_VIDEOS to R.drawable.ic_movie,
+    Settings.LINKS_CLEAN_COPIED to R.drawable.ic_clipboard,
+    Settings.PATCHED_SIGNATURE_BYPASS to R.drawable.ic_shield,
 )
 
 /** Icon and one-paragraph explanation shown for each section page. */
@@ -148,7 +172,12 @@ val SECTION_INFO: Map<String, SectionInfo> = mapOf(
     "Stories" to SectionInfo(R.drawable.ic_stories, "How Stories behave and where they appear."),
     "Appearance" to SectionInfo(R.drawable.ic_dark_mode, "Facebook's theme and HDR."),
     "Privacy" to SectionInfo(R.drawable.ic_shield,
-        "Facebook blocks screenshots in some places and can notice when you take one. These switches stop both."),
+        "What Facebook and other people learn about you."),
+    "Messenger" to SectionInfo(R.drawable.ic_chat,
+        "Facebook contains a complete Messenger, but hides it while the Messenger app is installed. These switches don't change the Messenger app."),
+    "Uploads" to SectionInfo(R.drawable.ic_upload,
+        "Facebook shrinks what you post before it leaves your phone. The originals are larger and take longer to upload, " +
+            "and Facebook's servers still make their own copies for viewers."),
     "Navigation" to SectionInfo(R.drawable.ic_tabs,
         "Clean up the tab bar. Hidden tabs are still reachable from the menu."),
     "Links" to SectionInfo(R.drawable.ic_link, "Where web links open, and whether Facebook can track your clicks."),
@@ -159,6 +188,10 @@ val SECTION_INFO: Map<String, SectionInfo> = mapOf(
             "The backup file gives full access to your account: keep it private."),
     "Menu" to SectionInfo(R.drawable.ic_visibility_off,
         "Hides entries from the ≡ menu. The rest move up to fill the gap."),
+    "Internal menu" to SectionInfo(R.drawable.ic_terminal,
+        "The settings that Facebook's own developers use. They are made for testing: change only what you understand."),
+    "Patched Facebook" to SectionInfo(R.drawable.ic_layers,
+        "For phones without root, where Facebook is patched with LSPatch or NPatch."),
     "Module" to SectionInfo(R.drawable.ic_apps, "Settings for this app itself."),
 )
 
@@ -287,6 +320,67 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
     ToggleSection("Privacy", listOf(
         ToggleSpec(Settings.PRIVACY_ALLOW_CAPTURE, "Allow screenshots & recording", "Allow screenshots and screen recording everywhere in the app", false),
         ToggleSpec(Settings.PRIVACY_BLOCK_DETECTION, "Block capture detection", "Facebook won't notice when you take a screenshot", false),
+        ToggleSpec(
+            Settings.PRIVACY_HIDE_ACTIVE,
+            "Hide active status",
+            "Others see you as offline, but you still see who is active. Keep Active Status on in Facebook. The Messenger app reports its own status",
+            false,
+        ),
+        ToggleSpec(
+            Settings.PRIVACY_BLOCK_TELEMETRY,
+            "Block data collection",
+            "Usage events, performance traces, crash reports, the advertising ID and ad attribution are neither collected nor sent",
+            false,
+        ),
+    )),
+    ToggleSection("Messenger", listOf(
+        ToggleSpec(
+            Settings.MESSENGER_BUILT_IN,
+            "Built-in Messenger",
+            "Open chats inside Facebook even when the Messenger app is installed",
+            false,
+        ),
+        ToggleSpec(Settings.CHAT_HIDE_TYPING, "Hide typing", "Nobody sees that you are typing", false, CHATS),
+        ToggleSpec(
+            Settings.CHAT_HIDE_SEEN,
+            "Hide \"seen\" in encrypted chats",
+            "Senders don't see that you read their message. Regular chats still show it",
+            false, CHATS,
+        ),
+        ToggleSpec(Settings.CHAT_HIDE_INSTANT_SEEN, "Hide Instants views", "Watch Instants without being listed as a viewer", false, CHATS),
+        ToggleSpec(
+            Settings.CHAT_ORIGINAL_PHOTOS,
+            "Send original photos",
+            "JPEG, PNG and WebP photos up to 25 MB are sent without shrinking them. Their location is removed. In regular chats, Facebook's server may still shrink them",
+            false, CHATS,
+        ),
+        ToggleSpec(
+            Settings.CHAT_ORIGINAL_VIDEOS,
+            "Send original videos",
+            "MP4 and MOV videos up to 100 MB are sent without converting them. Their location is removed. In regular chats, Facebook's server may still convert them",
+            false, CHATS,
+        ),
+        ToggleSpec(Settings.CHAT_VOICE_HQ, "Better voice messages", "Recorded in high quality, without noise removal and volume control", false, CHATS),
+        ToggleSpec(
+            Settings.CHAT_SAVE_VOICE,
+            "Save voice messages",
+            "Adds Save audio when you hold a voice message, possibly under More. Files go to Download/FacebookAppAdsRemover",
+            false, CHATS,
+        ),
+    )),
+    ToggleSection("Uploads", listOf(
+        ToggleSpec(
+            Settings.UPLOAD_RAW_PHOTOS,
+            "Original photos",
+            "Upload JPEG, PNG and WebP photos without shrinking them. The location stored in the file is removed. Edited and HEIC photos are still converted",
+            false,
+        ),
+        ToggleSpec(
+            Settings.UPLOAD_RAW_VIDEOS,
+            "Original videos",
+            "Upload MP4 and MOV videos without converting them. The location stored in the file is removed. Edited videos are still converted",
+            false,
+        ),
     )),
     ToggleSection("Navigation", listOf(
         ToggleSpec(
@@ -365,7 +459,13 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
         ToggleSpec(
             Settings.LINKS_CLEAN_URL,
             "Remove link tracking",
-            "Open the real address instead of Facebook's tracking redirect",
+            "Open the real address instead of Facebook's tracking redirect, without fbclid and similar tags",
+            false,
+        ),
+        ToggleSpec(
+            Settings.LINKS_CLEAN_COPIED,
+            "Clean copied links",
+            "Copy links without tracking. Share links are replaced by the post's own address a moment later",
             false,
         ),
     )),
@@ -393,9 +493,24 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
     ToggleSection("Video", listOf(
         ToggleSpec(Settings.VIDEO_RESUME, "Resume video position", "Continue a video from where you stopped", false),
         ToggleSpec(Settings.VIDEO_BACKGROUND, "Background playback", "The current video keeps playing with the screen off or in another app", false),
+        ToggleSpec(
+            Settings.VIDEO_FIX_SDR_BLACKS,
+            "Fix washed-out video blacks",
+            "Keep dark scenes in AV1 reels true black on OLED screens instead of grey",
+            true,
+        ),
     ), SectionExtra.SPEED),
     // No toggles of its own: the export/import buttons are the whole section.
     ToggleSection("Account", emptyList(), SectionExtra.SESSION),
+    ToggleSection("Internal menu", emptyList(), SectionExtra.INTERNAL_MENU),
+    ToggleSection("Patched Facebook", listOf(
+        ToggleSpec(
+            Settings.PATCHED_SIGNATURE_BYPASS,
+            "Signature bypass",
+            "Show Facebook its original signature after patching. Leave the same option on in LSPatch or NPatch. Does nothing in an original Facebook",
+            true,
+        ),
+    ), SectionExtra.INSTALL_BESIDE),
     // Module-local rather than a hook toggle — see SectionExtra.LAUNCHER.
     ToggleSection("Module", emptyList(), SectionExtra.LAUNCHER),
 )

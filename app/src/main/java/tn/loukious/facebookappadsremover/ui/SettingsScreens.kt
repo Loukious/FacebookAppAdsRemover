@@ -93,6 +93,11 @@ interface SettingsModel {
     fun sessionImportLatest()
     fun sessionImportFile()
     fun openUrl(url: String)
+    fun openInternalMenu()
+
+    /** Outcome of the last [prepareApk], for display. */
+    val prepareMessage: String?
+    fun prepareApk()
     val reportLoading: Boolean
     fun saveReport()
     fun shareReport()
@@ -212,6 +217,7 @@ private fun SettingsScaffold(
 private fun summaryFor(model: SettingsModel, section: ToggleSection): String {
     if (section.toggles.isEmpty()) return when (section.extra) {
         SectionExtra.SESSION -> "Back up and restore your login"
+        SectionExtra.INTERNAL_MENU -> "Facebook's developer settings"
         SectionExtra.LAUNCHER -> if (model.launcherVisible) "Launcher icon shown" else "Launcher icon hidden"
         else -> ""
     }
@@ -477,9 +483,30 @@ private fun SectionScreen(model: SettingsModel, title: String, back: () -> Unit)
                         }
                     }
                 }
+                SectionExtra.INTERNAL_MENU -> rows += { shape ->
+                    NavigationRow(
+                        shape, R.drawable.ic_terminal, "Open internal menu",
+                        "Opens Facebook and downloads the menu from Facebook the first time", Trailing.None,
+                    ) { model.openInternalMenu() }
+                }
+                SectionExtra.INSTALL_BESIDE -> rows += { shape ->
+                    NavigationRow(
+                        shape, R.drawable.ic_layers, "Install beside Messenger and Instagram",
+                        model.prepareMessage ?: "Choose an original Facebook APK before you patch it", Trailing.None,
+                    ) { model.prepareApk() }
+                }
                 SectionExtra.NONE -> {}
             }
             RowGroup(rows)
+        }
+        if (section.extra == SectionExtra.INSTALL_BESIDE) {
+            item("beside") {
+                Footnote(
+                    "Android refuses a patched Facebook while Messenger or Instagram from Meta is installed. This saves a copy " +
+                        "of the APK without that conflict. Patch the copy instead, with this module. For a bundle, choose its base.apk. " +
+                        "The patched app can't share a login with the others.",
+                )
+            }
         }
         if (section.toggles.isNotEmpty()) {
             item("note") { Footnote("Facebook asks to restart the next time you open it.") }

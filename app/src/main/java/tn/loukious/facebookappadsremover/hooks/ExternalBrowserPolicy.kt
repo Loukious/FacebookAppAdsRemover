@@ -22,6 +22,12 @@ internal object ExternalBrowserPolicy {
         hostPackage: String = FACEBOOK_PACKAGE,
     ): String? {
         if (packageName != hostPackage || className !in browserActivities) return null
+        val target = webUri(unwrap(url) ?: return null) ?: return null
+        return target.toString().takeUnless { internalHost(target.host) }
+    }
+
+    /** The address inside Facebook's link shims, or the address itself; null if it isn't a usable one. */
+    fun unwrap(url: String?): String? {
         var target = webUri(url) ?: return null
         // Decode only known link shims, never a random Facebook page's query.
         repeat(4) {
@@ -30,8 +36,10 @@ internal object ExternalBrowserPolicy {
                 target = webUri(queryParameter(target, "u")) ?: return null
             }
         }
-        return target.toString().takeUnless { internalHost(target.host) }
+        return target.toString()
     }
+
+    fun isInternal(url: String): Boolean = webUri(url)?.let { internalHost(it.host) } ?: false
 
     private fun webUri(url: String?): URI? = runCatching {
         val uri = URI(url ?: return null)

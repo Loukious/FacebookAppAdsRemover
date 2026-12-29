@@ -126,6 +126,37 @@ object Settings {
     /** Open outbound web links in the default external browser. Default ON. */
     const val LINKS_EXTERNAL_BROWSER = "links.externalBrowser"
 
+    /** Copied links lose their tracking, and share links become the post's own address. */
+    const val LINKS_CLEAN_COPIED = "links.cleanCopied"
+
+    /** Chats open in Facebook's built-in Messenger although the Messenger app is installed. */
+    const val MESSENGER_BUILT_IN = "messenger.builtIn"
+
+    /** For chats inside Facebook; the Messenger app isn't affected. */
+    const val CHAT_HIDE_TYPING = "messenger.hideTyping"
+    const val CHAT_HIDE_SEEN = "messenger.hideSeenEncrypted"
+    const val CHAT_HIDE_INSTANT_SEEN = "messenger.hideInstantViews"
+    const val CHAT_ORIGINAL_PHOTOS = "messenger.originalPhotos"
+    const val CHAT_ORIGINAL_VIDEOS = "messenger.originalVideos"
+    const val CHAT_VOICE_HQ = "messenger.voiceQuality"
+    const val CHAT_SAVE_VOICE = "messenger.saveVoice"
+
+    /** Others see you as offline; you still see them. */
+    const val PRIVACY_HIDE_ACTIVE = "privacy.hideActiveStatus"
+
+    /** Usage events, performance traces, crash reports, ad id and ad attribution. */
+    const val PRIVACY_BLOCK_TELEMETRY = "privacy.blockTelemetry"
+
+    /** Photos and videos are uploaded as they are. */
+    const val UPLOAD_RAW_PHOTOS = "upload.rawPhotos"
+    const val UPLOAD_RAW_VIDEOS = "upload.rawVideos"
+
+    /** For a Facebook that was signed again; an original one is never touched. */
+    const val PATCHED_SIGNATURE_BYPASS = "patched.signatureBypass"
+
+    /** Time of the last "Open internal menu" tap in the settings app. */
+    const val INTERNAL_MENU_REQUEST = "internal.menuRequest"
+
     /** News Feed auto-refresh block (mod: swNewsFeedAutoReload). */
     const val FEED_AUTO_REFRESH_BLOCK = "feed.autoRefreshBlock"
 
@@ -164,6 +195,11 @@ object Settings {
     /** Playback speed applied to every video that starts: "off" (Facebook's own,
      *  the default), or a multiplier such as "1.5" or "2". */
     const val VIDEO_SPEED = "media.video.speed"
+
+    /** Fix washed-out/grey blacks on 8-bit SDR AV1 videos (Reels) by clearing
+     *  Facebook's `Dav1dMediaCodecAdapterSetting.skipSetDataSpaceForSDR` flag so
+     *  the YV12 surface is tagged as Limited-Range BT.709 (`0x10c10000`). Default ON. */
+    const val VIDEO_FIX_SDR_BLACKS = "media.video.fixSdrBlacks"
 
     private var prefs: SharedPreferences? = null
     private var remote: SharedPreferences? = null
@@ -300,6 +336,10 @@ object Settings {
                 AdSurface.REELS -> ADS_REELS
             }, true)
         }
+
+    /** When the internal menu was last asked for, as saved now; 0 for never. */
+    fun internalMenuRequest(): Long = (remote?.takeIf { it.all.isNotEmpty() } ?: prefs)
+        ?.let { runCatching { it.getLong(INTERNAL_MENU_REQUEST, 0) }.getOrNull() } ?: 0
 
     /** Reads a string setting (e.g. the keyword list); safe before [init]. */
     fun getString(key: String, default: String): String = readString(prefs, key, default)

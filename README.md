@@ -46,6 +46,8 @@ Everything below is available from the module's settings app. The defaults shown
 5. **Privacy**
    - **Allow screenshots & recording** — clears `FLAG_SECURE` from Facebook activities.
    - **Block capture detection** — disables Facebook's screenshot and screen-recording watchers.
+   - **Hide active status** — others see you as offline while you still see who is active. The Messenger app reports its own status.
+   - **Block data collection** — usage events, performance traces, crash reports, the advertising ID and ad attribution are neither collected nor sent.
 
 6. **Navigation**
    - **Hide Reels tab** — removes only the Reels button from Facebook's tab bar.
@@ -55,7 +57,8 @@ Everything below is available from the module's settings app. The defaults shown
 
 7. **Links**
    - **Open links in external browser** *(ON by default)* — opens outbound web links in your default browser; Facebook pages and login flows stay in the app.
-   - **Remove link tracking** — rewrites Facebook tracking/redirect URLs to the real destination before opening them.
+   - **Remove link tracking** — opens the real destination instead of Facebook's redirect, without `fbclid`, `utm_…` and similar tags.
+   - **Clean copied links** — copied links lose their tracking, and `facebook.com/share/…` links are replaced by the post's own address.
 
 8. **Downloader & Repost**
    - **Download via browser** *(ON by default)* — hands media URLs to your browser instead of the built-in downloader.
@@ -68,12 +71,31 @@ Everything below is available from the module's settings app. The defaults shown
    - **Background playback** — keeps the tracked video playing while Facebook is backgrounded, without a floating window.
    - **Video speed** — starts every new video at the chosen playback speed (`Off`, `1.25×`–`3×`) while preserving manual speed changes in Facebook's own menu.
 
-10. **Account**
+10. **Messenger**
+    - **Built-in Messenger** — opens chats inside Facebook even when the Messenger app is installed.
+    - For chats inside Facebook only, all off by default:
+      - **Hide typing**, **Hide "seen" in encrypted chats** (regular chats still show it) and **Hide Instants views**.
+      - **Send original photos** and **Send original videos** — without shrinking them, up to 25 MB and 100 MB. Their location is removed.
+      - **Better voice messages** — recorded in high quality, without noise removal and volume control.
+      - **Save voice messages** — adds **Save audio** when you hold a voice message.
+
+11. **Uploads**
+    - **Original photos** — uploads JPEG, PNG and WebP photos without shrinking them.
+    - **Original videos** — uploads MP4 and MOV videos without converting them.
+
+12. **Account**
     - **Export session** — exports Facebook's authentication and login-session files.
     - **Import latest** — restores the newest exported session.
     - **Import from file** — restores a session backup selected from storage.
 
-11. **Module**
+13. **Internal menu**
+    - **Open internal menu** — opens the settings that Facebook's own developers use. Facebook downloads them the first time; no root needed.
+
+14. **Patched Facebook** (without root)
+    - **Signature bypass** *(ON by default)* — shows a re-signed Facebook its original signature.
+    - **Install beside Messenger and Instagram** — prepares an APK that can be patched and installed next to Meta's other apps.
+
+15. **Module**
     - **Show launcher icon** — show or hide the module's launcher icon without disabling the module itself.
 
 Unless marked **ON by default**, switches are **OFF by default**.
@@ -122,6 +144,10 @@ Force dark mode; optional **AMOLED black mode** ports Morphe's true-black theme 
 
 Allow screenshots and recording; block Facebook's own capture detection.
 
+**Hide active status** (`hooks/ActiveStatusHook.kt`) changes only what is sent: presence requests say "offline", the MQTT connection is announced as unavailable, and Facebook's Active Status setting reads as off inside the methods that report it. What you receive is untouched. If one of the senders can't be found in a Facebook version, Active Status is treated as off altogether, which hides both directions.
+
+**Block data collection** (`hooks/TelemetryHook.kt`) refuses events where they are created and also blocks every uploader: the Java one, the native Falco and XAnalytics loggers, and the addresses used for crash reports. It also runs in Facebook's background processes, which otherwise get no hooks. Performance markers are left alone, because some features wait for them.
+
 ### Navigation
 
 Hide selected tab-bar entries without removing their destinations, or enable the activity-list logger to dump hidden activities Facebook starts.
@@ -130,7 +156,29 @@ Hide selected tab-bar entries without removing their destinations, or enable the
 
 **Open links in external browser** replaces launches to Facebook's normal in-app browser activities before they open. It uses the default browser, or offers a browser picker when no default is set. Facebook link shims are unwrapped; Facebook, Messenger and Meta pages retain their in-app flows. If no browser is available, Facebook handles the link as usual. The switch defaults ON; explicitly saved preferences are preserved.
 
-Unwrap `facebook.com/l.php?u=…&fbclid=…` redirect links to the real destination before the browser opens them.
+**Remove link tracking** and **Clean copied links** share `hooks/LinkCleaner.kt`. It unwraps Facebook's link shims and removes known tracking parameters; names such as `ref` are only treated as tracking on Meta's own sites. A share link is made for one share and identifies it, so its redirect is looked up (without your login, and only on Facebook) and the post's address replaces it on the clipboard, unless something else was copied in between. Without a connection the share link stays, without its parameters.
+
+### Messenger
+
+One class of Facebook decides whether chats open in the app itself or in Messenger. It already picks the built-in Messenger when the Messenger app isn't installed; `hooks/BuiltInMessengerHook.kt` makes it always do so.
+
+The chats share most of their code with the Messenger app, so these features come from [Messenger Plus](https://github.com/Loukious/MessengerPlus). `hooks/ChatMediaHook.kt` returns a copy of the original from the class that would shrink a photo or video, and raises the voice recorder's settings. `hooks/ChatVoiceSaveHook.kt` lets Facebook's own audio fetcher supply the file. Two things only exist in native code, which `src/main/cpp` searches for by its structure: encrypted chats are marked as read with `read-self`, the type Facebook uses when read receipts are off, and the voice encoder is switched to its audio mode. "Seen" in regular chats has at least five independent senders in Facebook and isn't hidden.
+
+### Uploads
+
+Facebook's uploader keeps an ordered list of ways to send a file. "Raw" is on that list for every file that wasn't edited, but last. `hooks/RawUploadHook.kt` moves it to the front, so if the server refuses an original, Facebook continues with its own conversion. An older photo uploader shrinks photos in a separate class; its result is replaced with the original. The location stored in a file is blanked in a copy first (`hooks/OriginalUpload.kt`). Edited, cropped, HEIC and AVIF files are left to Facebook. Facebook's servers still make their own copies for viewers.
+
+### Internal menu
+
+The code of the menu is an optional module (`internsettings`) that Facebook only downloads for its developers. `hooks/InternalMenu.kt` opens Facebook's own download screen for it, which continues to the menu. The menu closes itself for accounts that don't belong to an employee; the hook refuses that until the screen is in front, so Back still closes it. The account isn't disguised as an employee's, so entries that need Facebook's servers can still fail.
+
+One of those is **MobileConfig**. Facebook's server only sends the names of its settings to employees, and settings that have no name in the APK would all share one blank entry. `hooks/MobileConfigNames.kt` writes the names file that the screen looks for. About 200 settings get their real name, because Instagram uses the same number for them (from the lists published by [piko](https://github.com/crimera/piko/tree/dev/docs/mappings)). The others are called by their number, about half of them with a hint in brackets, such as `_11888 (media gallery menu helper)`. A hint is **not** Meta's name: it's the class that reads the setting, or a text next to it in the code. `scripts/mobileconfig_names.py` generates both for a new Facebook version.
+
+### Patched Facebook
+
+Meta's apps all declare the same two permissions, which Android refuses when their signatures differ. **Install beside Messenger and Instagram** saves a copy of an original Facebook APK (`base.apk` of a bundle) with those names changed (`core/ApkPermissions.kt`); patch that copy. The module uses the new names in the running app (`hooks/SharedPermissionNames.kt`). The copy keeps Meta's signature block, from which the patchers read the original certificate. Such a Facebook can't share a login with Meta's other apps.
+
+LSPatch and NPatch have a signature bypass of their own: leave it on. `hooks/SignatureBypass.kt` only acts when Facebook still sees a foreign signature, and never in an original Facebook.
 
 ### Downloader
 

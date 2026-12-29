@@ -810,6 +810,8 @@ object DownloadHook {
             // 2026-09-06) — default FALSE, like the original.
             if (!Settings.getBoolean(Settings.DOWNLOAD_CLIPBOARD, false)) return
             if (clip !is android.content.ClipData) return
+            // The same link again, with its share address replaced.
+            if (CopiedLinksHook.replacing) return
             val text = clip.getItemAt(0)?.text?.toString() ?: return
             if (!FacebookLinks.isPage(text)) return
             val activity = currentActivity ?: return

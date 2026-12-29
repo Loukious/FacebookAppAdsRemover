@@ -37,6 +37,13 @@ android {
         // Settings screen (ui/) is Jetpack Compose with Material 3 Expressive.
         compose = true
     }
+    // Patches for chats inside Facebook (hooks/NativeChat.kt).
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     // Contributor snapshot for the About page (scripts/update_contributors.py).
     sourceSets["main"].assets.srcDir("contributors")
     compileOptions {

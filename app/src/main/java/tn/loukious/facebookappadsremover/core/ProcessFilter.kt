@@ -24,6 +24,17 @@ object ProcessFilter {
         ":pretosproc",
     )
 
+    /** Sandboxes: no code of Facebook's own runs there, and they can't read settings. */
+    private val ISOLATED_SUFFIXES = listOf(":zygote_warmer", ":sandboxed_process", ":he_sandboxed_process")
+
+    /**
+     * Skipped processes that still report usage. They get only the hooks that
+     * need no search and no UI: telemetry, and the ones for a re-signed Facebook.
+     */
+    fun isReporting(processName: String?, hostPackage: String): Boolean =
+        isSkipped(processName, hostPackage) &&
+            ISOLATED_SUFFIXES.none { processName.orEmpty().removePrefix(hostPackage).startsWith(it) }
+
     fun isSkipped(processName: String?, hostPackage: String? = null): Boolean {
         if (processName == null) return false
         val colon = processName.indexOf(':')

@@ -33,18 +33,19 @@ object ExternalBrowserHook {
                             return chain.proceed()
                         val args = chain.args.toTypedArray()
                         val caller = args.firstOrNull { it is Context } as? Context ?: context
+                        val cleanLinks = Settings.getBoolean(Settings.LINKS_CLEAN_URL, false)
                         var changed = false
                         val prepared = runCatching {
                             for (i in args.indices) {
                                 when (val argument = args[i]) {
-                                    is Intent -> ExternalBrowserIntents.replacement(caller, argument)?.let {
+                                    is Intent -> ExternalBrowserIntents.replacement(caller, argument, cleanLinks)?.let {
                                         args[i] = it
                                         changed = true
                                     }
                                     is Array<*> -> if (argument.isArrayOf<Intent>()) {
                                         args[i] = argument.map { value ->
                                             val intent = value as Intent
-                                            ExternalBrowserIntents.replacement(caller, intent)?.also {
+                                            ExternalBrowserIntents.replacement(caller, intent, cleanLinks)?.also {
                                                 changed = true
                                             } ?: intent
                                         }.toTypedArray()

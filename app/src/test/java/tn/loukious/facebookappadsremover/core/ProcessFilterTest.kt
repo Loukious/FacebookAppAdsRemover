@@ -43,4 +43,12 @@ class ProcessFilterTest {
         assertTrue(ProcessFilter.isSkipped("com.facebook.katana.clone:fbns", "com.facebook.katana.clone"))
         assertTrue(ProcessFilter.isSkipped("com.facebook.katanb:notification"))
     }
+
+    @Test
+    fun backgroundProcessesReportButSandboxesDont() {
+        val host = "com.facebook.katana"
+        for (suffix in listOf(":fbns", ":notification", ":fdidsync")) assertTrue(ProcessFilter.isReporting(host + suffix, host))
+        for (suffix in listOf("", ":quicksilver", ":sandboxed_process0:x", ":zygote_warmer")) assertFalse(ProcessFilter.isReporting(host + suffix, host))
+        assertFalse(ProcessFilter.isReporting(null, host))
+    }
 }

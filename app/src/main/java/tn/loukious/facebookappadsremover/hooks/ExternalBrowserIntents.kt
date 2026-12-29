@@ -10,12 +10,12 @@ import android.net.Uri
 internal object ExternalBrowserIntents {
     // Executed inside Facebook, whose manifest already queries web VIEW intents.
     @SuppressLint("QueryPermissionsNeeded")
-    fun replacement(context: Context, original: Intent): Intent? {
+    fun replacement(context: Context, original: Intent, cleanLinks: Boolean): Intent? {
         val component = original.component ?: return null
         val hostPackage = context.packageName
         val url = ExternalBrowserPolicy.destination(
             component.packageName, component.className, original.dataString, hostPackage,
-        ) ?: return null
+        )?.let { if (cleanLinks) LinkCleaner.clean(it) else it } ?: return null
 
         // Resolve a generic web URL so verified app links cannot take over.
         val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com/"))

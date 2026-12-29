@@ -148,13 +148,15 @@ internal object EmbeddedSettings {
         val labels = sections.map { section ->
             val summary = sectionSummary(prefs, section)
             if (summary.isEmpty()) section.title else "${section.title} ($summary)"
-        } + "Debug"
+        } + "Internal menu" + "Debug"
 
         activeDialog = AlertDialog.Builder(activity)
             .setTitle("Ads Remover v${BuildConfig.VERSION_NAME}")
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which < sections.size) {
                     showSectionDialog(activity, prefs, sections[which])
+                } else if (which == sections.size) {
+                    InternalMenu.openFrom(activity)
                 } else {
                     showDebugDialog(activity, prefs)
                 }

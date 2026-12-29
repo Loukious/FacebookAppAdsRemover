@@ -8,7 +8,6 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.net.URLDecoder
 
 /**
  * Clean URL — port of the original mod's l.php unwrap (`X.O1EMPB7OWX4fymeZ5Qom`,
@@ -46,6 +45,9 @@ import java.net.URLDecoder
  *    rewrite, NPogWBp0 remote-config URLs, the captured-fbclid forwarding)
  *    is author monetization and is NOT ported — see the feature matrix row
  *    "Clean URL", component B.
+ *  - The mod's pattern only matched shims followed by fbclid. [LinkCleaner]
+ *    unwraps every shim and also removes tracking parameters from the real
+ *    destination (fbclid, utm_…, gclid and the like).
  *  - libxposed hook args are immutable, but the Intent object itself is not:
  *    the port mutates intent.data in place and proceeds, which is exactly
  *    the effect of the mod's invokeOriginalMethod-with-rewritten-args.
@@ -53,11 +55,6 @@ import java.net.URLDecoder
 object CleanUrlHook {
 
     private const val TAG = "FBAR.CleanUrl"
-
-    /** Mod's unwrap pattern (DAT_00fe0ed8): everything up to the encoded
-     *  param boundary that precedes fbclid, group 1 = the real destination. */
-    private val LPHP_PATTERN =
-        Regex(".+?l\\.php\\?u=(.+?)(%26|%3F)fbclid.+")
 
     private var installed = false
 
@@ -103,14 +100,12 @@ object CleanUrlHook {
         if (!Settings.getBoolean(Settings.LINKS_CLEAN_URL, false)) return
         val intent = chain.args.getOrNull(0) as? Intent ?: return
         val url = intent.dataString ?: return
-        // Mod gate: url.contains("fbclid") (DAT_00fe0e98) — redundant with
-        // the pattern but faithful.
-        if (!url.contains("fbclid")) return
-        val match = LPHP_PATTERN.matchEntire(url) ?: return
-        val unwrapped = URLDecoder.decode(match.groupValues[1], "utf-8")
-        if (unwrapped.isEmpty()) return
-        intent.data = Uri.parse(unwrapped)
+        val clean = LinkCleaner.clean(url)
+        // Facebook's own pages keep their parameters: its screens may read them.
+        if (clean == url || ExternalBrowserPolicy.isInternal(clean)) return
+        // Not setData: that would drop the intent's type.
+        intent.setDataAndType(Uri.parse(clean), intent.type)
         // Not the URLs themselves: the log must not record browsing.
-        L.i(TAG, "l.php link unwrapped")
+        L.i(TAG, "tracking removed from an opened link")
     }
 }

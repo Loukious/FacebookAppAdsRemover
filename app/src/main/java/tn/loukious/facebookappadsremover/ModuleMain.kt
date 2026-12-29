@@ -10,6 +10,7 @@ import tn.loukious.facebookappadsremover.core.ProbeTargets
 import tn.loukious.facebookappadsremover.core.Settings
 import tn.loukious.facebookappadsremover.core.SessionBackup
 import tn.loukious.facebookappadsremover.hooks.AccountHook
+import tn.loukious.facebookappadsremover.hooks.ActiveStatusHook
 import tn.loukious.facebookappadsremover.hooks.ActivityListHook
 import tn.loukious.facebookappadsremover.hooks.AdFilterHook
 import tn.loukious.facebookappadsremover.hooks.MenuHideHook
@@ -19,7 +20,12 @@ import tn.loukious.facebookappadsremover.hooks.AmoledThemeHook
 import tn.loukious.facebookappadsremover.hooks.AutoRefreshHook
 import tn.loukious.facebookappadsremover.hooks.BackExitHook
 import tn.loukious.facebookappadsremover.hooks.BackgroundPlaybackHook
+import tn.loukious.facebookappadsremover.hooks.BuiltInMessengerHook
+import tn.loukious.facebookappadsremover.hooks.ChatMediaHook
+import tn.loukious.facebookappadsremover.hooks.ChatPrivacyHook
+import tn.loukious.facebookappadsremover.hooks.ChatVoiceSaveHook
 import tn.loukious.facebookappadsremover.hooks.CleanUrlHook
+import tn.loukious.facebookappadsremover.hooks.CopiedLinksHook
 import tn.loukious.facebookappadsremover.hooks.ExternalBrowserHook
 import tn.loukious.facebookappadsremover.hooks.ContextualDownloadHook
 import tn.loukious.facebookappadsremover.hooks.DownloadHook
@@ -30,13 +36,19 @@ import tn.loukious.facebookappadsremover.hooks.FeedGuardHook
 import tn.loukious.facebookappadsremover.hooks.GameAdsHook
 import tn.loukious.facebookappadsremover.hooks.HdrHook
 import tn.loukious.facebookappadsremover.hooks.HideSeenStoryHook
+import tn.loukious.facebookappadsremover.hooks.InternalMenu
 import tn.loukious.facebookappadsremover.hooks.MarketplaceAdsHook
 import tn.loukious.facebookappadsremover.hooks.NewsfeedFilterHook
 import tn.loukious.facebookappadsremover.hooks.NavigationTabHook
 import tn.loukious.facebookappadsremover.hooks.PrivacyHook
+import tn.loukious.facebookappadsremover.hooks.RawUploadHook
 import tn.loukious.facebookappadsremover.hooks.RestartPrompt
+import tn.loukious.facebookappadsremover.hooks.SharedPermissionNames
+import tn.loukious.facebookappadsremover.hooks.SignatureBypass
 import tn.loukious.facebookappadsremover.hooks.StoryFeedViewerHook
 import tn.loukious.facebookappadsremover.hooks.StoriesTrayHook
+import tn.loukious.facebookappadsremover.hooks.TelemetryHook
+import tn.loukious.facebookappadsremover.hooks.VideoColorRangeHook
 import tn.loukious.facebookappadsremover.hooks.VideoResumeHook
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
@@ -83,6 +95,16 @@ class ModuleMain : XposedModule() {
         private const val ABSENT = "absent"
         private const val CACHED = "cached"
 
+        /** Class-map key of [EXTRA_TARGETS]; their methods are in the method map under their own keys. */
+        private const val EXTRAS_KEY = "extras"
+        private val EXTRA_TARGETS =
+            ActiveStatusHook.targets + TelemetryHook.targets + RawUploadHook.targets
+
+        /** The same for chats. They come first: until then, chats open in the Messenger app. */
+        private val CHAT_TARGETS =
+            ChatPrivacyHook.targets + ChatMediaHook.targets + ChatVoiceSaveHook.targets +
+                BuiltInMessengerHook.targets
+
         /** Class-map entries a complete discovery snapshot always has. */
         private val REQUIRED_CACHE_KEYS = listOf(
             FEED_RUNNABLE_KEY,
@@ -104,12 +126,16 @@ class ModuleMain : XposedModule() {
             MarketplaceAdsHook.CACHE_KEY,
             GameAdsHook.CACHE_KEY,
             FeedGuardHook.CACHE_KEY,
+            EXTRAS_KEY,
         )
     }
 
     private var processName: String? = null
     private var hostPackageName: String = FACEBOOK_PACKAGE
     private val isMainProcess get() = processName == hostPackageName
+
+    /** False in background processes, which only get [beforeAppCreate]. */
+    private var uiProcess = true
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         L.module = this
@@ -136,8 +162,9 @@ class ModuleMain : XposedModule() {
             return
         }
         hostPackageName = param.packageName
-        if (ProcessFilter.isSkipped(processName, hostPackageName)) {
-            L.i(TAG, "Skipping background process $processName — no UI to patch")
+        uiProcess = !ProcessFilter.isSkipped(processName, hostPackageName)
+        if (!uiProcess && !ProcessFilter.isReporting(processName, hostPackageName)) {
+            L.i(TAG, "Skipping background process $processName — nothing to patch")
             return
         }
 
@@ -146,7 +173,7 @@ class ModuleMain : XposedModule() {
         // Authentication preferences live in the bootstrap dex. Observe the
         // factory before onCreate can cache a ViewerContext; install() retries
         // this observer later if the class is not yet available.
-        runCatching { AccountHook.installSessionSource(this, param.classLoader) }
+        if (uiProcess) runCatching { AccountHook.installSessionSource(this, param.classLoader) }
             .onFailure { L.w(TAG, "early account store observer failed", it) }
 
         // onCreate is declared on the abstract parent (NonBlockingApp); the
@@ -173,10 +200,14 @@ class ModuleMain : XposedModule() {
     /** Runs after FacebookApplication.onCreate: the secondary dexes are loaded. */
     object AppCreatedHooker : Hooker {
         override fun intercept(chain: XposedInterface.Chain): Any? {
-            val result = chain.proceed()
             val module = L.module
             val app = chain.thisObject
-            if (module != null && app is Context) {
+            if (module != null && app is Application) {
+                runCatching { module.beforeAppCreate(app) }
+                    .onFailure { L.e(TAG, "early hooks failed", it) }
+            }
+            val result = chain.proceed()
+            if (module != null && module.uiProcess && app is Context) {
                 try {
                     module.onAppCreated(app)
                 } catch (t: Throwable) {
@@ -184,6 +215,28 @@ class ModuleMain : XposedModule() {
                 }
             }
             return result
+        }
+    }
+
+    private var earlyDone = false
+
+    /** What has to be in place before Facebook's own startup code; in every process that reports usage. */
+    internal fun beforeAppCreate(app: Application) {
+        if (earlyDone) return
+        earlyDone = true
+        Settings.init(this, app)
+        // For a Facebook that was signed again; both do nothing in an original one.
+        attempt("Signature bypass") { SignatureBypass.install(this, app) }
+        attempt("Shared permission names") { SharedPermissionNames.install(this, app) }
+        attempt("Telemetry addresses") { TelemetryHook.blockAddresses(this) }
+        attempt("Telemetry") {
+            if (!TelemetryHook.installNamed(this, app.classLoader) && !uiProcess) {
+                // UI processes look again whenever they probe for new classes.
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                for (delay in longArrayOf(1000, 5000, 20000)) {
+                    main.postDelayed({ attempt("Telemetry") { TelemetryHook.installNamed(this, app.classLoader) } }, delay)
+                }
+            }
         }
     }
 
@@ -200,6 +253,8 @@ class ModuleMain : XposedModule() {
                 .onFailure { L.e(TAG, "Embedded settings init failed", it) }
             runCatching { RestartPrompt.init(context) }
                 .onFailure { L.e(TAG, "Restart prompt failed", it) }
+            runCatching { InternalMenu.init(this, context) }
+                .onFailure { L.e(TAG, "Internal menu failed", it) }
         }
 
         // Morphe-style AMOLED theme. Framework seams are available as soon as
@@ -275,6 +330,9 @@ class ModuleMain : XposedModule() {
         runCatching { CleanUrlHook.install(this) }
             .onFailure { L.e(TAG, "Clean-URL hook failed", it) }
 
+        runCatching { CopiedLinksHook.install(this) }
+            .onFailure { L.e(TAG, "Copied-links hook failed", it) }
+
         runCatching { ExternalBrowserHook.install(this, context) }
             .onFailure { L.e(TAG, "External-browser hook failed", it) }
 
@@ -309,6 +367,7 @@ class ModuleMain : XposedModule() {
     private var backExitReady = false
     private var menuResponseReady = false
     private var navigationTabNativeReady = false
+    private var videoColorRangeReady = false
     private var discoveryRan = false
 
     private fun probeAndMaybeDiscover(context: Context) {
@@ -332,6 +391,10 @@ class ModuleMain : XposedModule() {
         }
         if (!navigationTabNativeReady) {
             navigationTabNativeReady = NavigationTabHook.installNative(this, classLoader)
+        }
+        attempt("Telemetry") { TelemetryHook.installNamed(this, classLoader) }
+        if (!videoColorRangeReady) {
+            videoColorRangeReady = VideoColorRangeHook.install(this, classLoader)
         }
         if (!menuHideReady) {
             menuHideReady = MenuHideHook.install(this, classLoader)
@@ -441,6 +504,7 @@ class ModuleMain : XposedModule() {
 
         L.i(TAG, "Discovery cache HIT: ${methods.size} target(s), installing without DexKit")
         try {
+            installChats(methods, context)
             AdFilterHook.init(context)
             AdFilterHook.install(this, AdTargets.all, methods)
             attempt("Banner scan") {
@@ -523,12 +587,31 @@ class ModuleMain : XposedModule() {
                 VideoResumeHook.hookPlayerClass(
                     this, classLoader, player, found(VideoResumeHook.POSITION_CACHE_KEY))
             }
+            installExtras(methods, classLoader, context)
             L.i(TAG, "Hooks installed from cache")
             return true
         } catch (t: Throwable) {
             L.e(TAG, "Cache install failed — falling back to full discovery", t)
             return false
         }
+    }
+
+    /** Features whose methods are all found by [EXTRA_TARGETS]. */
+    private fun installExtras(methods: Map<String, List<Method>>, classLoader: ClassLoader, context: Context) {
+        attempt("Telemetry") { TelemetryHook.install(this, methods) }
+        attempt("Active status") { ActiveStatusHook.install(this, methods, classLoader) }
+        attempt("Raw uploads") { RawUploadHook.install(this, methods, context) }
+    }
+
+    /** Features for chats, found by [CHAT_TARGETS]. */
+    private fun installChats(methods: Map<String, List<Method>>, context: Context) {
+        if (isMainProcess) {
+            attempt("Chat privacy") { ChatPrivacyHook.install(this, methods) }
+            attempt("Chat media") { ChatMediaHook.install(this, methods, context) }
+            attempt("Saving voice messages") { ChatVoiceSaveHook.install(this, methods, context) }
+        }
+        // Last: it leads into those chats, and what they report must be blocked by then.
+        attempt("Built-in Messenger") { BuiltInMessengerHook.install(this, methods) }
     }
 
     /** Sanity probe: stable (non-obfuscated) classes resolvable directly. */
@@ -589,6 +672,11 @@ class ModuleMain : XposedModule() {
     /** Discovers and installs the DexKit-resolved hooks, then caches the results. */
     private fun installAdFilters(bridge: DexKitBridge, classLoader: ClassLoader, context: Context) {
         try {
+            val chats = Discovery().discover(bridge, classLoader, CHAT_TARGETS)
+                .filter { it.status == Discovery.Status.FOUND }
+                .associate { it.key to it.methods }
+            installChats(chats, context)
+
             AdFilterHook.init(context)
 
             val targets = AdTargets.all
@@ -709,7 +797,13 @@ class ModuleMain : XposedModule() {
                 }
             }
 
+            val extras = Discovery().discover(bridge, classLoader, EXTRA_TARGETS)
+                .filter { it.status == Discovery.Status.FOUND }
+                .associate { it.key to it.methods }
+            installExtras(extras, classLoader, context)
+
             val classes = buildMap {
+                put(EXTRAS_KEY, CACHED)
                 // Every REQUIRED_CACHE_KEYS entry must be written here: without
                 // it each launch is a miss and rescans.
                 for ((key, hooked) in found) put(key, if (hooked != null) CACHED else ABSENT)
@@ -755,7 +849,7 @@ class ModuleMain : XposedModule() {
             runCatching {
                 MethodCache.store(
                     context,
-                    methods + found.mapNotNull { (key, hooked) -> hooked?.let { key to it } },
+                    methods + chats + extras + found.mapNotNull { (key, hooked) -> hooked?.let { key to it } },
                     classes,
                 )
                 L.i(TAG, "Discovery results cached for this FB version")

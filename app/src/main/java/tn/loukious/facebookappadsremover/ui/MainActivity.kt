@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,7 +22,10 @@ import androidx.lifecycle.ViewModelProvider
 import io.github.libxposed.service.XposedService
 import tn.loukious.facebookappadsremover.core.AdSettingsMigration
 import tn.loukious.facebookappadsremover.core.SessionBackup
+import tn.loukious.facebookappadsremover.core.ApkPermissions
 import tn.loukious.facebookappadsremover.core.Settings
+import java.io.FileInputStream
+import kotlin.concurrent.thread
 
 /**
  * Settings screen — the toggle surface for every feature the module ports.
@@ -78,6 +82,22 @@ class MainActivity : ComponentActivity(), SettingsModel {
     }
 
     private val values = mutableStateMapOf<String, Boolean>()
+
+    override var prepareMessage by mutableStateOf<String?>(null)
+        private set
+    private var original: Uri? = null
+    private var preparing = false
+
+    private val chooseApk = registerForActivityResult(ActivityResultContracts.OpenDocument()) { chosen ->
+        original = chosen ?: return@registerForActivityResult
+        runCatching { saveApk.launch("Facebook-to-patch.apk") }
+            .onFailure { prepareMessage = "There is no app to save files with" }
+    }
+    private val saveApk = registerForActivityResult(ActivityResultContracts.CreateDocument(APK)) { target ->
+        val source = original
+        original = null
+        if (source != null && target != null) prepare(source, target)
+    }
 
     override val reportLoading: Boolean get() = ui.report != null
 
@@ -329,6 +349,49 @@ class MainActivity : ComponentActivity(), SettingsModel {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
+    /** Facebook opens the menu itself; the request reaches it through the shared settings. */
+    override fun openInternalMenu() {
+        val target = prefs
+        val launch = targetFacebookPackages().firstNotNullOfOrNull(packageManager::getLaunchIntentForPackage)
+        if (target == null || launch == null) {
+            val reason = if (target == null) "Enable the module first" else "Facebook isn't installed"
+            Toast.makeText(this, reason, Toast.LENGTH_SHORT).show()
+            return
+        }
+        target.edit().putLong(Settings.INTERNAL_MENU_REQUEST, System.currentTimeMillis()).apply()
+        runCatching { startActivity(launch) }
+    }
+
+    override fun prepareApk() {
+        if (preparing) return
+        // Some file apps don't know the type of an APK.
+        runCatching { chooseApk.launch(arrayOf(APK, "application/octet-stream")) }
+            .onFailure { prepareMessage = "There is no app to choose files with" }
+    }
+
+    private fun prepare(source: Uri, target: Uri) {
+        preparing = true
+        prepareMessage = "Preparing…"
+        thread(name = "prepare-apk") {
+            val failure = runCatching {
+                val input = checkNotNull(contentResolver.openFileDescriptor(source, "r")) { "The APK can't be read" }
+                input.use {
+                    FileInputStream(it.fileDescriptor).channel.use { apk ->
+                        val output = checkNotNull(contentResolver.openOutputStream(target, "wt")) { "The copy can't be saved" }
+                        output.buffered().use { out -> ApkPermissions.rename(apk, out) }
+                    }
+                }
+            }.exceptionOrNull()
+            // Half a file would only fail later on.
+            if (failure != null) runCatching { DocumentsContract.deleteDocument(contentResolver, target) }
+            runOnUiThread {
+                preparing = false
+                prepareMessage = if (failure == null) "Saved. Now patch that copy with LSPatch or NPatch"
+                else failure.message ?: "That didn't work"
+            }
+        }
+    }
+
     /**
      * Session export/import — broadcasts into the Facebook process
      * (core.SessionBackup answers; only it can reach the session files).
@@ -440,3 +503,4 @@ class MainActivity : ComponentActivity(), SettingsModel {
 }
 
 private const val FACEBOOK = "com.facebook.katana"
+private const val APK = "application/vnd.android.package-archive"
