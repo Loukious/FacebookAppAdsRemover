@@ -697,9 +697,9 @@ object DownloadHook {
         for (key in THUMBNAIL_KEYS) {
             if (!json.has(key)) continue
             val uri = findImageUri(json.opt(key)) ?: continue
-            return cleanUrl(uri).takeIf { it.startsWith("http") }
+            return WatchPage.cleanUrl(uri).takeIf { it.startsWith("http") }
         }
-        return findImageUri(json)?.let { cleanUrl(it).takeIf { u -> u.startsWith("http") } }
+        return findImageUri(json)?.let { WatchPage.cleanUrl(it).takeIf { u -> u.startsWith("http") } }
     }
 
     /** First image URI inside a JSON node (string members, objects, arrays). */
@@ -1109,9 +1109,8 @@ object DownloadHook {
     /**
      * Reads the controller's GraphQLMedia + VideoPlayerParams (both by stable
      * type) and runs the mod's extraction pipeline on the dump. videoId comes
-     * from params.toString() ("VideoId: <id>") and falls back to the freshest
-     * params-ctor observation when the controller instance was built before
-     * playback params were attached.
+     * from params.toString() ("VideoId: <id>"); until the controller has its
+     * params there is nothing to file the media under.
      */
     private fun onMediaSetup(controller: Any?) {
         val paramsField = mediaParamsField ?: return
@@ -1120,7 +1119,7 @@ object DownloadHook {
         val params = runCatching { paramsField.get(controller) }.getOrNull()
         val videoId = params?.toString()?.removePrefix(VIDEO_ID_MARKER)
             ?.takeIf { it.isNotBlank() && it != NULL_MARKER }
-            ?: lastParamsVideoId?.takeIf { it.isNotBlank() && it != NULL_MARKER }
+            // Not the last video seen elsewhere: that would offer this one's files for it.
             ?: return
 
         // Same video: re-capture at most every 5s (the mod's freshness gate).
@@ -1359,12 +1358,12 @@ object DownloadHook {
     private fun dumpValue(mediaDump: String, json: JSONObject?, key: String): String? {
         if (json != null && json.has(key)) {
             val direct = json.optString(key)
-            if (direct.startsWith("http")) return cleanUrl(direct)
+            if (direct.startsWith("http")) return WatchPage.cleanUrl(direct)
             val uri = json.optJSONObject(key)?.optString("uri") ?: ""
-            if (uri.startsWith("http")) return cleanUrl(uri)
+            if (uri.startsWith("http")) return WatchPage.cleanUrl(uri)
         }
         val m = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(mediaDump)
-        if (m != null) return cleanUrl(m.groupValues[1]).takeIf { it.startsWith("http") }
+        if (m != null) return WatchPage.cleanUrl(m.groupValues[1]).takeIf { it.startsWith("http") }
         val idx = mediaDump.indexOf("$key=")
         if (idx >= 0) {
             return mediaDump.substring(idx + key.length + 1)
@@ -1372,16 +1371,6 @@ object DownloadHook {
                 .trim().takeIf { it.startsWith("http") }
         }
         return null
-    }
-
-    /** Un-escapes JSON/HTML URL encodings the dump carries (\/, &, &amp;). */
-    private fun cleanUrl(raw: String): String {
-        var s = raw
-        if (s.startsWith("//")) s = "https:$s"
-        s = s.replace("\\/", "/")
-        s = s.replace("\\u0026", "&")
-        s = s.replace("&amp;", "&")
-        return s
     }
 
     /**
@@ -1444,51 +1433,6 @@ object DownloadHook {
             "image/avif,image/webp,image/apng,*/*;q=0.8," +
             "application/signed-exchange;v=b3"
 
-    /** Mod DAT_00fd31d8/00fd3218 region — script tags + HTML entities. */
-    private val SCRIPT_STRIP = Regex("<script[^>]+>|</script>|amp;")
-
-    /**
-     * JSON-string unescape for the fetched page: on 576 the MPD is embedded
-     * inside a JSON string value ("<MPD … <\/MPD>"), so the mod's
-     * angle-bracket regexes only see real tags after decoding </>/
-     * &, \", \/ and \n (verified against a live watch/?v= page: 8
-     * renditions 240p–1080p + 1 audio track once decoded).
-     */
-    private fun unescapePage(text: String): String = buildString(text.length) {
-        var i = 0
-        while (i < text.length) {
-            val c = text[i]
-            if (c == '\\' && i + 1 < text.length) {
-                when (text[i + 1]) {
-                    'u' -> if (i + 5 < text.length) {
-                        when (text.substring(i + 2, i + 6)) {
-                            "003C" -> { append('<'); i += 6; continue }
-                            "003E" -> { append('>'); i += 6; continue }
-                            "0026" -> { append('&'); i += 6; continue }
-                        }
-                    }
-                    '"' -> { append('"'); i += 2; continue }
-                    '/' -> { append('/'); i += 2; continue }
-                    'n' -> { append('\n'); i += 2; continue }
-                    '\\' -> { append('\\'); i += 2; continue }
-                }
-            }
-            append(c); i++
-        }
-    }
-
-    /** Mod DAT_00fd3758 — the embedded DASH manifest. */
-    private val MPD_REGEX = Regex("<MPD .+?</MPD>", RegexOption.DOT_MATCHES_ALL)
-
-    /** Mod DAT_00fd3798 — one rendition per MPD Representation. */
-    private val RENDITION_REGEX =
-        Regex("FBQualityLabel=\"([^\"]+)\"><BaseURL>([^<]+)</BaseURL>")
-
-    /** Mod DAT_00fd3718 — the separate audio track's BaseURL. */
-    private val AUDIO_TRACK_REGEX =
-        Regex("mimeType=\"audio/mp4\".+?<BaseURL>([^<]+)</BaseURL>",
-            RegexOption.DOT_MATCHES_ALL)
-
     /**
      * The fetcher's delivery (mod callback args): SD/HD from the page JSON
      * fallback keys, the DASH audio track, and every MPD rendition as an
@@ -1507,10 +1451,11 @@ object DownloadHook {
             ?.takeIf { it.isNotBlank() }
 
     /**
-     * E1s6$bsrnc.run() port: GET the page with desktop headers, persist the
-     * FacebookExtract files, extract the MPD. Runs on the io executor.
+     * E1s6$bsrnc.run() port: GET the page with desktop headers and read the
+     * qualities of [videoId] from it, see [WatchPage]. Without an id, the
+     * page's address tells which video is meant. Runs on the io executor.
      */
-    fun fetchQualities(pageUrl: String): FetchedQualities? {
+    fun fetchQualities(pageUrl: String, videoId: String? = null): FetchedQualities? {
         if (!FacebookLinks.isPage(pageUrl)) return null
         val client = baseHttp.newBuilder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -1528,44 +1473,17 @@ object DownloadHook {
             }
             val body = resp.body?.string() ?: return null
 
-            val cleaned = SCRIPT_STRIP.replace(unescapePage(body), "")
-            // EVERY MPD on the page, not just the first: a 576 watch page
-            // carries 3 manifests (device-tailored + full 270p–1440p ladder +
-            // low-power 72p–480p ladder) — the mod's "See more" list shows
-            // all of them ("sooo many qualities").
-            val extras = ArrayList<Quality>()
-            var audio: String? = null
-            for (mpd in MPD_REGEX.findAll(cleaned)) {
-                for (m in RENDITION_REGEX.findAll(mpd.value)) {
-                    val url = cleanUrl(m.groupValues[2]).takeIf { it.startsWith("http") }
-                        ?: continue
-                    // Mod item format "<label> video" — every MPD rendition is
-                    // a DASH video-only stream (audio is a separate track).
-                    if (extras.none { it.url == url }) {
-                        extras.add(Quality(m.groupValues[1], url, "mp4_no_audio"))
-                    }
-                }
-                if (audio == null) {
-                    audio = AUDIO_TRACK_REGEX.find(mpd.value)?.let {
-                        cleanUrl(it.groupValues[1]).takeIf { u -> u.startsWith("http") }
-                    }
-                }
-            }
-            // Page-JSON fallback keys (mod: S7VA.zN38a9JuKWA3qMpRIVA reads
-            // "browser_native_hd_url" / "progressive_url" out of the page).
-            val hd = pageJsonUrl(cleaned, "browser_native_hd_url")
-            val sd = pageJsonUrl(cleaned, "progressive_url")
-            L.i(TAG, "FacebookExtract: ${extras.size} rendition(s), " +
-                    "audio=${audio != null}, hd=${hd != null}, sd=${sd != null}")
-            return FetchedQualities(sd, hd, audio, extras)
+            val page = WatchPage(body)
+            val address = resp.request.url.toString()
+            // Facebook may lead to another address with another id for the same video.
+            val video = page.video(listOfNotNull(videoId, WatchPage.videoIdInAddress(address)).distinct())
+            L.i(TAG, "FacebookExtract: ${page.videoCount} video(s) on the page, " +
+                    "${video?.renditions?.size ?: 0} rendition(s) of the wanted one, audio=${video?.audio != null}, " +
+                    "hd=${video?.hd != null}, sd=${video?.sd != null}")
+            // Every rendition is a DASH video-only stream; audio is a separate track.
+            return FetchedQualities(video?.sd, video?.hd, video?.audio,
+                video?.renditions.orEmpty().map { Quality(it.label, it.url, "mp4_no_audio") })
         }
-    }
-
-    /** "key":"value" URL lookup in the fetched page text (escaped forms). */
-    private fun pageJsonUrl(text: String, key: String): String? {
-        val m = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)
-            ?: return null
-        return cleanUrl(m.groupValues[1]).takeIf { it.startsWith("http") }
     }
 
     // ------------------------------------------------- quick video download
@@ -1613,7 +1531,7 @@ object DownloadHook {
         Toast.makeText(activity, "Getting available qualities…", Toast.LENGTH_SHORT)
             .show() // quick_link.toast.loading
         io.execute {
-            val fetched = runCatching { fetchQualities(data.postUrl) }
+            val fetched = runCatching { fetchQualities(data.postUrl, data.videoId) }
                 .onFailure { L.w(TAG, "qualities fetch failed", it) }.getOrNull()
                 ?: fetchCache[data.videoId]
             fetched?.let { fetchCache[data.videoId] = it }
