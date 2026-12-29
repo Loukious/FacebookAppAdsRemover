@@ -91,6 +91,7 @@ val TOGGLE_ICONS: Map<String, Int> = mapOf(
     Settings.APPEARANCE_AMOLED to R.drawable.ic_contrast,
     Settings.APPEARANCE_NO_HDR to R.drawable.ic_contrast,
     Settings.APPEARANCE_ACCENT to R.drawable.ic_sparkle,
+    Settings.APPEARANCE_TINT to R.drawable.ic_layers,
     Settings.PRIVACY_ALLOW_CAPTURE to R.drawable.ic_screenshot,
     Settings.PRIVACY_BLOCK_DETECTION to R.drawable.ic_visibility_off,
     Settings.NAV_HIDE_REELS_TAB to R.drawable.ic_movie,
@@ -314,7 +315,14 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
         ToggleSpec(
             Settings.APPEARANCE_ACCENT,
             "Material You accent",
-            "Buttons, links and highlights take the system accent colour instead of Facebook blue. Android 12 and newer",
+            "Buttons, links, highlights and the selected tab take the system accent colour. Android 12 and newer",
+            false,
+        ),
+        ToggleSpec(
+            Settings.APPEARANCE_TINT,
+            "Material You backgrounds",
+            "Tints pages, cards and grey buttons with the system accent colour. Needs dark theme and Android 12. " +
+                "With AMOLED black mode, only buttons and input fields",
             false,
         ),
     )),

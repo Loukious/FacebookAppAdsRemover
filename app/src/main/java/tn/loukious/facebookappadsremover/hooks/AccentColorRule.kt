@@ -25,24 +25,41 @@ internal object AccentColorRule {
     /** Tones of `system_accent1_0, _10, _50, _100 ... _900, _1000`, lightest first. */
     val TONES = intArrayOf(100, 99, 95, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0)
 
-    /** The accent tokens Facebook 588 resolves to a blue, in either theme. */
+    /** The accent tokens Facebook 588 and 591 resolve to a blue, in either theme. */
     private val TOKENS = setOf(
         "ACCENT", "ACCENT_DEEMPHASIZED", "BLUE_LINK", "FB_WORDMARK", "STORY_UNSEEN",
         "PRIMARY_BUTTON_BACKGROUND", "PRIMARY_DEEMPHASIZED_BUTTON_BACKGROUND",
         "PRIMARY_DEEMPHASIZED_BUTTON_ICON", "PRIMARY_DEEMPHASIZED_BUTTON_TEXT",
-        "NEW_NOTIFICATION_BACKGROUND",
+        "NEW_NOTIFICATION_BACKGROUND", "PRIMARY_BUTTON_PRESSED_BACKGROUND",
+        "BLUE_BADGE", "DOT_BADGE_BLUE", "CURSOR", "STEPPER_ACTIVE", "TEXT_HIGHLIGHT",
+        "SWITCH_CHECKED_BACKGROUND_COLOR_ANDROID", "SWITCH_CHECKED_BACKGROUND_COLOR_IOS",
+        "SWITCH_CHECKED_HANDLE_FILL_COLOR_ANDROID",
+        "TEXT_INPUT_ACTIVE_INNER_BORDER", "TEXT_INPUT_ACTIVE_OUTER_BORDER", "TEXT_INPUT_ACTIVE_TEXT",
+        "TOGGLE_ACTIVE_BACKGROUND", "TOGGLE_ACTIVE_ICON", "TOGGLE_ACTIVE_TEXT",
+        "TAB_BAR_ACTIVE_ICON", "TAB_BAR_ACTIVE_ICON_ON_MATERIAL",
+        "PROGRESS_RING_BLUE_BACKGROUND", "PROGRESS_RING_BLUE_FOREGROUND",
     )
 
-    /** Facebook 588's blues without alpha: accent, links, pressed states and their dark-theme pairs. */
+    /** Accents that Facebook draws blue in the light theme but white in the dark one. */
+    private val WHITE_IN_DARK = setOf("FB_WORDMARK", "TAB_BAR_ACTIVE_ICON", "TAB_BAR_ACTIVE_ICON_ON_MATERIAL")
+    private const val TONE_80 = 4
+
+    /**
+     * Facebook's blues without alpha: accent, links, pressed states and their dark-theme pairs, then
+     * older and Messenger blues that 591 still writes into code. Not #3E93F8: that is Like's own.
+     */
     private val LITERALS = setOf(
         0x0866FF, 0x0064D1, 0x0051A1, 0x1D85FC, 0x2D88FF, 0x5AA7FF, 0x75B6FF,
         0xEBF5FF, 0xE7F3FF, 0xDDEDFE,
+        0x1877F2, 0x0064E0, 0x0064D4, 0x0A7CFF, 0x0084FF,
     )
 
     /** A colour the scheme resolved for [tokenName]; [palette] holds the 13 system shades. */
     fun resolver(color: Int, tokenName: String?, palette: IntArray?): Int = when {
         palette == null || palette.size != TONES.size -> color
         tokenName in TOKENS && isBlue(color) -> swap(color, palette)
+        // White is as light as the palest shade, which can't be told from white: take Material's dark-theme accent.
+        tokenName in WHITE_IN_DARK && isNearWhite(color) -> withShade(color, palette[TONE_80])
         else -> literal(color, palette)
     }
 
@@ -60,8 +77,13 @@ internal object AccentColorRule {
         val tone = lightness(color)
         var best = 0
         for (i in TONES.indices) if (abs(TONES[i] - tone) < abs(TONES[best] - tone)) best = i
-        return (color and 0xFF000000.toInt()) or (palette[best] and 0xFFFFFF)
+        return withShade(color, palette[best])
     }
+
+    private fun withShade(color: Int, shade: Int): Int = (color and 0xFF000000.toInt()) or (shade and 0xFFFFFF)
+
+    private fun isNearWhite(color: Int): Boolean = (color ushr 24) == 0xFF &&
+        minOf((color ushr 16) and 0xFF, (color ushr 8) and 0xFF, color and 0xFF) >= 0xE8
 
     /** Facebook's blue family: hue around 210 degrees, from the palest tint to the darkest link. */
     fun isBlue(color: Int): Boolean {

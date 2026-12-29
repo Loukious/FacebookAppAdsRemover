@@ -26,9 +26,21 @@ class AccentColorRuleTest {
     }
 
     @Test fun tokensThatAreNotBlueStayAsTheyAre() {
-        // The wordmark is white in the dark theme.
-        assertEquals(0xFFFFFFFF.toInt(), AccentColorRule.resolver(0xFFFFFFFF.toInt(), "FB_WORDMARK", palette))
+        assertEquals(0xFFFFFFFF.toInt(), AccentColorRule.resolver(0xFFFFFFFF.toInt(), "TOGGLE_ACTIVE_TEXT", palette))
         assertEquals(0xFF080809.toInt(), AccentColorRule.resolver(0xFF080809.toInt(), "PRIMARY_TEXT", palette))
+    }
+
+    @Test fun whiteAccentsOfTheDarkThemeTakeTone80() {
+        for (token in listOf("FB_WORDMARK", "TAB_BAR_ACTIVE_ICON", "TAB_BAR_ACTIVE_ICON_ON_MATERIAL")) {
+            assertEquals(4, shade(AccentColorRule.resolver(0xFFF2F4F7.toInt(), token, palette)))
+            assertEquals(4, shade(AccentColorRule.resolver(0xFFFFFFFF.toInt(), token, palette)))
+        }
+    }
+
+    @Test fun switchesFollowTheAccent() {
+        // Neither is one of the literal blues.
+        assertEquals(4, shade(AccentColorRule.resolver(0xFFADD5FF.toInt(), "SWITCH_CHECKED_BACKGROUND_COLOR_ANDROID", palette)))
+        assertEquals(9, shade(AccentColorRule.resolver(0xFF00488C.toInt(), "SWITCH_CHECKED_HANDLE_FILL_COLOR_ANDROID", palette)))
     }
 
     @Test fun otherColoursAndReactionsStayAsTheyAre() {

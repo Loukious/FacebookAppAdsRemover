@@ -50,6 +50,8 @@ object AmoledThemeHook {
 
     private const val FDS_COLOR_SCHEME =
         "com.facebook.mig.scheme.schemes.fds.FdsColorScheme"
+    /** A light and a dark colour; newer screens and bottom sheets take theirs straight from it. */
+    private const val COLOR_DATA = "com.facebook.dsp.core.ColorData"
     private const val NEW_NOTIFICATION_BACKGROUND = "NEW_NOTIFICATION_BACKGROUND"
 
     // Used only until Facebook resolves NEW_NOTIFICATION_BACKGROUND once in
@@ -75,9 +77,13 @@ object AmoledThemeHook {
      * when the phone has none or the "Material You accent" switch is off.
      * The same colour seams as AMOLED carry it: see [AccentColorRule].
      */
-    private fun accent(): IntArray? {
-        if (readingAccentPalette.get() == true ||
-            !Settings.getBoolean(Settings.APPEARANCE_ACCENT, false)) return null
+    private fun accent(): IntArray? = palette(Settings.APPEARANCE_ACCENT)
+
+    /** The same shades while "Material You backgrounds" is on: see [SurfaceTintRule]. */
+    private fun tint(): IntArray? = palette(Settings.APPEARANCE_TINT)
+
+    private fun palette(setting: String): IntArray? {
+        if (readingAccentPalette.get() == true || !Settings.getBoolean(setting, false)) return null
         val res = accentResources ?: return null
         val cached = accentSnapshot
         return if (cached != null && cached.assets === res.assets) cached.palette
@@ -141,7 +147,11 @@ object AmoledThemeHook {
         val c = if (enabled()) AmoledColorRule.untokened(color) else color
         // Paints and resources ask this thousands of times a frame: only a colour that could be
         // swapped is worth the look at the switch and the palette.
-        return if (AccentColorRule.isLiteral(c)) AccentColorRule.literal(c, accent()) else c
+        return when {
+            AccentColorRule.isLiteral(c) -> AccentColorRule.literal(c, accent())
+            SurfaceTintRule.isDarkGrey(c) -> SurfaceTintRule.surface(c, tint())
+            else -> c
+        }
     }
 
     @Synchronized
@@ -241,6 +251,17 @@ object AmoledThemeHook {
                     if (installed) newlyHooked++
                 }
         }.onFailure { L.w(TAG, "feed separator RecyclerView hook failed", it) }
+        runCatching {
+            Class.forName(COLOR_DATA, false, classLoader).declaredMethods.filter {
+                it.returnType == Int::class.javaPrimitiveType &&
+                    it.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType))
+            }.forEach { method ->
+                if (hookedMethods.installOnce(method) {
+                        method.isAccessible = true
+                        module.hook(method).intercept(UntokenedResultHook)
+                    }) newlyHooked++
+            }
+        }.onFailure { if (it !is ClassNotFoundException) L.w(TAG, "ColorData hook failed", it) }
         if (newlyHooked > 0) L.i(TAG, "AMOLED Facebook resolver methods installed: +$newlyHooked")
         return resolvedCore == 2
     }
@@ -432,7 +453,7 @@ object AmoledThemeHook {
             val tokenName = chain.args.asSequence()
                 .mapNotNull { (it as? Enum<*>)?.name }
                 .firstOrNull()
-            if (!enabled()) return AccentColorRule.resolver(color, tokenName, accent())
+            if (!enabled()) return themed(color, tokenName)
             if (tokenName == NEW_NOTIFICATION_BACKGROUND) {
                 unreadNotificationColor = color
                 if (!loggedUnreadColor) {
@@ -440,9 +461,12 @@ object AmoledThemeHook {
                     L.i(TAG, "captured NEW_NOTIFICATION_BACKGROUND=#%08X".format(color))
                 }
             }
-            return AccentColorRule.resolver(AmoledColorRule.resolver(color, tokenName), tokenName, accent())
+            return themed(AmoledColorRule.resolver(color, tokenName), tokenName)
         }
     }
+
+    private fun themed(color: Int, tokenName: String?): Int =
+        SurfaceTintRule.resolver(AccentColorRule.resolver(color, tokenName, accent()), tokenName, tint())
 
     /** The separator is the unread-notification tint, so it follows the accent with it. */
     private fun currentFeedSeparatorColor(): Int = AmoledColorRule.opaqueOverBlack(

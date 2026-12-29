@@ -117,6 +117,9 @@ object Settings {
     /** Facebook's blue accent follows the system accent colour (Android 12+ dynamic colour). */
     const val APPEARANCE_ACCENT = "appearance.systemAccent"
 
+    /** Dark pages, cards and buttons get a tint of the system accent colour. */
+    const val APPEARANCE_TINT = "appearance.systemTint"
+
     /** Clean URL — unwrap facebook.com/l.php?u=…&fbclid=… redirect links to
      *  the real destination when FB hands them to the browser (mod:
      *  swFbclid, X.O1EMPB7OWX4fymeZ5Qom). Default FALSE: the mod's

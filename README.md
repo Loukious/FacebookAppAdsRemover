@@ -41,7 +41,8 @@ Everything below is available from the module's settings app. The defaults shown
    - **Turn off HDR** — keeps photos and videos at normal brightness where supported, reducing brightness jumps and preserving eye comfort mode.
 
      Video uses decoder tone mapping or an SDR surface brightness limit where Android supports it. If both are unavailable, playback continues and Diagnostics reports that HDR may remain active. Actual HDR suppression still needs testing on an HDR-capable phone.
-   - **Material You accent** — buttons, links and highlights take the system accent colour (Android 12+ dynamic colour) instead of Facebook blue.
+   - **Material You accent** — buttons, links, highlights, switches, the selected tab and the Facebook logo take the system accent colour (Android 12+ dynamic colour) instead of Facebook blue or white.
+   - **Material You backgrounds** — pages, cards and grey buttons get a tint of the system accent colour in the dark theme. With AMOLED black mode, pages and cards stay black and only buttons and input fields are tinted.
 
 5. **Privacy**
    - **Allow screenshots & recording** — clears `FLAG_SECURE` from Facebook activities.
