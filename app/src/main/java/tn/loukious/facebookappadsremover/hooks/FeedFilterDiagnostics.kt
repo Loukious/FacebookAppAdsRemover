@@ -67,8 +67,8 @@ internal object FeedFilterDiagnostics {
     }
 
     /** Litho evaluates one edge at a time, rather than an Iterable batch. */
-    fun renderInspected(decision: FeedFilterEngine.Decision, aiEnabled: Boolean) {
-        val stats = health.getValue(FeedPipeline.LITHO_RENDER)
+    fun renderInspected(pipeline: FeedPipeline, decision: FeedFilterEngine.Decision, aiEnabled: Boolean) {
+        val stats = health.getValue(pipeline)
         stats.inspected.incrementAndGet()
         // FeedContentRules evaluates sponsored/category rules BEFORE AI.
         // A decision on a prior category must not inflate AI evaluations.

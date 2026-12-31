@@ -880,6 +880,7 @@ object FeedGuardHook {
             }
             val decision = filter.decide(edge)
             FeedFilterDiagnostics.renderInspected(
+                FeedPipeline.LITHO_RENDER,
                 decision,
                 Settings.getBoolean(Settings.FEED_AI_CONTENT, false),
             )

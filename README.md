@@ -13,7 +13,7 @@ Version 1.29 fixes downloads that saved the picture or sound of another video, a
 Everything below is available from the module's settings app. The defaults shown here match the current app configuration.
 
 1. **Ads**
-   - **Block News Feed ads** *(ON by default)* — removes sponsored feed posts, multi-ad units and ad-channel requests.
+   - **Block News Feed ads** *(ON by default)* — removes sponsored feed posts, multi-ad units and ad-channel requests, and the ads between the posts on a profile.
    - **Block Story ads** *(ON)* — blocks sponsored story buckets and story-player ad breaks.
    - **Block Reels ads** *(ON)* — blocks dedicated Reels/Shorts ads and banners.
    - **Block Marketplace ads** *(ON)* — removes sponsored tiles, boosted listings and Marketplace video ads.
@@ -26,7 +26,7 @@ Everything below is available from the module's settings app. The defaults shown
    - **Hide suggestions** — removes suggested/engagement stories.
    - **Hide People You May Know** — removes People You May Know feed units.
    - **Hide Stories in feed** — removes the Stories tray and its feed render.
-   - **Hide AI-generated content** — filters stories Facebook marks as self-disclosed or Meta-detected AI content.
+   - **Hide AI-generated content** — filters stories Facebook marks as self-disclosed or Meta-detected AI content, in the feed and on profiles.
    - **Keyword filter** — hides feed stories whose text, shared posts, or photo descriptions (OCR/alt-text) contain any configured keyword, case-insensitively.
    - **Block auto-refresh** — blocks revisit, warm-start, foreground, forced and Back-button News Feed refreshes.
    - **Back leaves the feed** — Back on the News Feed leaves Facebook at once instead of scrolling to the top and refreshing.
@@ -123,6 +123,8 @@ The ad-surface switches are independent, including their direct DexKit hooks. So
 `hooks/FeedFilterEngine.kt` owns the reusable `FeedItemSignals` / `FeedFilterRule` / `FeedFilterEngine` contracts and keep/remove partition logic; `FeedContentRules.kt` owns the per-toggle rule set. A new feed-content rule is defined once and can run wherever a Facebook adapter supplies its signals. `AiTransparencyInspector.kt` provides one bounded, reflection-cached TreeJNI classifier shared by all data-layer adapters. The engine reads a single setting snapshot per list/render and fails open on unknown objects or unsupported reflection shapes.
 
 `NewsfeedFilterHook` adapts the classic `processNewStories` collection. `FeedGuardHook` adapts CSR cache input and output, late cached lists, and the Litho feed-component render hook. These four paths use the **same rule decisions**, while preserving their own Facebook-specific discovery and collection reconstruction. Other independent ad-provider, game and banner hooks are not replaced by this feed-only engine.
+
+A profile loads its posts separately, so none of those paths see them. `ProfilePostsHook` hooks the component that draws each post there and applies the rules for ads and AI content; the other filters are left out, because a profile is opened on purpose. An ad is recognized the way Facebook does it: its `sponsored_data` has an `impression_logging_url`.
 
 On Facebook 580, AI pre-render classification resolves the row's primary `GraphQLStory` through the `GraphQLFeedUnitEdge.node` virtual-model hash (`0x0033ae02`, avoiding the side-effectful `inflateFeedUnit` method) and tests the affirmative detected/self-disclosed metadata children. The plugin's `gen_ai_transparency_label_info` field (`0x39dd8998`) is **not** sufficient for filtering: many ordinary stories have this subtree, including a default `AI content` title. An initial experimental presence/title classifier removed nearly the whole CSR batch and was rolled back. Only affirmative AI Boolean metadata removes a post at the data/render layers; unknown story shapes fail open. On-device after the correction, both `pipeline=LITHO_RENDER removed=1 rule=AI_CONTENT` and `pipeline=CLASSIC ... rules={AI_CONTENT=1}` were observed, with the UI fallback reporting no hide on those passes. The CSR adapter also continues removing ordinary sponsored and Reels entries; not every AI-labeled post necessarily exposes the metadata on every path.
 

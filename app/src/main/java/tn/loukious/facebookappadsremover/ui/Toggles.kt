@@ -219,7 +219,7 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
         ToggleSpec(
             Settings.ADS_NEWS_FEED,
             "Block News Feed ads",
-            "Sponsored posts and ad carousels in your feed",
+            "Sponsored posts and ad carousels in your feed and on profiles",
             true,
         ),
         ToggleSpec(
@@ -267,7 +267,7 @@ val TOGGLE_SECTIONS: List<ToggleSection> = listOf(
         ToggleSpec(
             Settings.FEED_AI_CONTENT,
             "Hide AI-generated content",
-            "Posts that Facebook labels as made with AI",
+            "Posts in your feed and on profiles that Facebook labels as made with AI",
             false,
         ),
         ToggleSpec(

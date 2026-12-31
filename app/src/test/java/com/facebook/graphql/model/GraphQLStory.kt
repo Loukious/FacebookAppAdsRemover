@@ -6,6 +6,7 @@ class GraphQLStory(
     private val labelFieldIsPresent: Boolean = label != null,
     private val detected: Boolean = false,
     private val disclosed: Boolean = false,
+    private val sponsoredData: SponsoredData? = null,
 ) : FeedStoryContract {
     fun hasFieldValue(hash: Int): Boolean =
         hash == "gen_ai_transparency_label_info".hashCode() && labelFieldIsPresent
@@ -16,8 +17,13 @@ class GraphQLStory(
             "was_detected_as_ai_generated".hashCode()) else null
         "ai_generated_self_disclosure_info".hashCode() -> if (disclosed) AiFlagInfo(
             "was_self_disclosed_as_ai_generated".hashCode()) else null
+        "sponsored_data".hashCode() -> sponsoredData
         else -> null
     }
+}
+
+class SponsoredData(private val impressionUrl: String?) {
+    fun getString(hash: Int): String? = if (hash == "impression_logging_url".hashCode()) impressionUrl else null
 }
 
 interface FeedStoryContract

@@ -24,6 +24,8 @@ internal object AiTransparencyInspector {
     private const val TEXT_HASH = 3556653                         // "text"
     private const val DESCRIPTION_HASH = -1724546052              // "description"
     private const val TITLE_HASH = 110371416                      // "title"
+    private const val SPONSORED_DATA_HASH = -132939024            // "sponsored_data"
+    private const val IMPRESSION_LOGGING_URL_HASH = 1507730265    // "impression_logging_url"
     // The story also carries gen_ai_transparency_label_info (0x39dd8998),
     // but its existence and "AI content" title are *not* a safe keep/remove
     // decision: ordinary stories carry that optional label data on FB 580.
@@ -84,6 +86,11 @@ internal object AiTransparencyInspector {
         return walk(root, root.javaClass, path,
             Collections.newSetFromMap(IdentityHashMap<Any, Boolean>()))
     }
+
+    /** Facebook's own test for an ad: only those have an address to report that they were seen. */
+    internal fun isSponsoredStory(story: Any): Boolean =
+        story.javaClass.name == STORY_CLASS &&
+            treeField(story, SPONSORED_DATA_HASH)?.let { stringField(it, IMPRESSION_LOGGING_URL_HASH) } != null
 
     internal fun primaryStory(edge: Any): Any? {
         // Do not invoke unknown interface-returning getters: on FB 580,

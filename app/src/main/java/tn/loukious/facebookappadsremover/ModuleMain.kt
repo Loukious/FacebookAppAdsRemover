@@ -42,6 +42,7 @@ import tn.loukious.facebookappadsremover.hooks.MarketplaceAdsHook
 import tn.loukious.facebookappadsremover.hooks.NewsfeedFilterHook
 import tn.loukious.facebookappadsremover.hooks.NavigationTabHook
 import tn.loukious.facebookappadsremover.hooks.PrivacyHook
+import tn.loukious.facebookappadsremover.hooks.ProfilePostsHook
 import tn.loukious.facebookappadsremover.hooks.RawUploadHook
 import tn.loukious.facebookappadsremover.hooks.RestartPrompt
 import tn.loukious.facebookappadsremover.hooks.SharedPermissionNames
@@ -99,7 +100,7 @@ class ModuleMain : XposedModule() {
         /** Class-map key of [EXTRA_TARGETS]; their methods are in the method map under their own keys. */
         private const val EXTRAS_KEY = "extras"
         private val EXTRA_TARGETS =
-            ActiveStatusHook.targets + TelemetryHook.targets + RawUploadHook.targets
+            ActiveStatusHook.targets + TelemetryHook.targets + RawUploadHook.targets + ProfilePostsHook.targets
 
         /** The same for chats. They come first: until then, chats open in the Messenger app. */
         private val CHAT_TARGETS =
@@ -602,6 +603,7 @@ class ModuleMain : XposedModule() {
         attempt("Telemetry") { TelemetryHook.install(this, methods) }
         attempt("Active status") { ActiveStatusHook.install(this, methods, classLoader) }
         attempt("Raw uploads") { RawUploadHook.install(this, methods, context) }
+        attempt("Posts on profiles") { ProfilePostsHook.install(this, methods) }
     }
 
     /** Features for chats, found by [CHAT_TARGETS]. */
