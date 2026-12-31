@@ -1,9 +1,13 @@
 package tn.loukious.facebookappadsremover.hooks
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -179,7 +183,9 @@ object ChatVoiceSaveHook {
         }
 
         private fun save(session: Any, source: Uri) {
-            if (Build.VERSION.SDK_INT < 29) return toast("Saving needs Android 10 or newer")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+            ) return toast("Allow Facebook to use your storage first")
             toast("Saving…")
             thread(name = "fbar-save-audio") {
                 runCatching {
@@ -202,8 +208,10 @@ object ChatVoiceSaveHook {
             var size = 0
             while (size < head.size) size += input.read(head, size, head.size - size).also { check(it > 0) { "empty file" } }
             val (extension, type) = checkNotNull(audioType(head)) { "not an audio file" }
+            val name = "voice_message_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.$extension"
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return writeFile(name, type, head, input)
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "voice_message_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.$extension")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, type)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -217,6 +225,20 @@ object ChatVoiceSaveHook {
                 resolver.delete(target, null, null)
                 throw e
             }
+        }
+
+        /** Before Android 10, apps write to the shared folders themselves. */
+        @Suppress("DEPRECATION")
+        private fun writeFile(name: String, type: String, head: ByteArray, input: InputStream) {
+            val target = File(Environment.getExternalStorageDirectory(), "$FOLDER/$name")
+            target.parentFile?.mkdirs()
+            try {
+                target.outputStream().use { it.write(head); input.copyTo(it) }
+            } catch (e: Throwable) {
+                target.delete()
+                throw e
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(target.path), arrayOf(type), null)
         }
 
         private fun toast(text: String) {
